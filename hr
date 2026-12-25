@@ -90,8 +90,15 @@ class Bridge:
         else: raise Lost("the AirPods would not hand over the session")
         for h in SETUP: self.cmd("tx " + h)
         self.stream(HEAD, False)          # makes the AirPods list their sensors
-        for _ in self.events(3): pass
-        self.cmd("tx " + SENSOR_ON); self.stream(HEART, True)
+        # Switching the sensor on while audio plays can knock the AirPods off Bluetooth, so skip
+        # the enable command when they already report it on, and let the link settle first.
+        on = False
+        for line in self.events(6):
+            if line.startswith(("closed", "eof")): raise Lost("connection dropped")
+            on = on or SENSOR_ON in line
+        if DEBUG: note(f"{time.strftime('%T')} sensor already enabled: {on}; starting")
+        if not on: self.cmd("tx " + SENSOR_ON); time.sleep(1)
+        self.stream(HEART, True)
     def stop(self):
         self.stream(HEART, False); self.cmd("tx " + RELEASE); time.sleep(0.3)
         self.cmd("close"); self.until(["closed", "eof"], 4); self.cmd("quit")
