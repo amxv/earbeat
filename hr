@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Live heart rate from AirPods Pro 3 on a Mac.
+
+  ./hr                 live readings until Ctrl-C
+  ./hr --seconds 60    stop after 60 seconds
+  ./hr --json          one JSON object per line, for piping
+  ./hr --csv FILE      also append time,bpm to FILE
+"""
+import argparse, json, os, select, signal, socket, subprocess, sys, time
+
+RUN = "/tmp/airpods-hr"; SOCK = RUN + "/bridge.sock"
+APP = os.path.join(os.path.dirname(os.path.realpath(__file__)), "AirPods HR Bridge.app")
+HANDSHAKE = "00000400010002000000000000000000"
+RELEASE = "020004000000"
+SETUP = ["040004004d00d700000000000000", "040004000f00ffffffffff"]
+SENSOR_ON = "0400040009003001000000"
+HEAD, HEART = 0x0E, 0x14
+SAMPLE = bytes.fromhex("3a1608141a12")
+
+DEBUG = bool(os.environ.get("HR_DEBUG"))
+
+class Lost(Exception): pass
+
+def note(msg): print(msg, file=sys.stderr, flush=True)
+
+class Bridge:
+    def __init__(self):
+        os.makedirs(RUN, mode=0o700, exist_ok=True)
+        self.sock = None; self.seq = 0; self.launch()
+    def launch(self):
+        """Each attempt gets a fresh app: only its first channel is reliable."""
+        self.buf = b""
+        old = self.sock or self._dial()
+        if old:
+            try: old.sendall(b"close\nquit\n")
+            except OSError: pass
+            time.sleep(1.5); old.close()
+        self.sock = None
+        subprocess.run(["open", "-g", APP], check=True)
+        end = time.time() + 60
+        while not self.sock and time.time() < end:
+            time.sleep(0.3); self.sock = self._dial()
+        if not self.sock: sys.exit("The bridge app did not start.")
+    def _dial(self):
+        s = socket.socket(socket.AF_UNIX)
+        try: s.connect(SOCK); return s
+        except OSError: s.close(); return None
+    def cmd(self, line): self.sock.sendall((line + "\n").encode())
+    def events(self, secs):
+        end = time.time() + secs
+        while True:
+            while b"\n" in self.buf:
+                line, self.buf = self.buf.split(b"\n", 1); yield line.decode()
+            left = end - time.time()
+            if left <= 0: return
+            if select.select([self.sock], [], [], left)[0]:
+                d = self.sock.recv(65536)
+                if not d: raise Lost("the bridge app quit")
+                self.buf += d
+    def until(self, prefixes, secs):
+        for line in self.events(secs):
+            if line.startswith(tuple(prefixes)): return line
+        return ""
+    def stream(self, service, on):
+        self.seq += 1; v = self.seq; q = b""
+        while v >= 128: q += bytes([v & 127 | 128]); v >>= 7
+        q += bytes([v])
+        body = (b"\x08" + q + bytes.fromhex("420b08") + bytes([service]) + bytes.fromhex("10021a0501")
+                + (1_000_000 if on else 0).to_bytes(4, "little"))
+        self.cmd("tx " + (bytes.fromhex("04000400170000001000") + len(body).to_bytes(2, "little") + body).hex())
+    def start(self):
+        self.cmd("status"); st = self.until(["status"], 20)
+        if not st: raise Lost("no answer (is Bluetooth allowed for AirPods HR Bridge?)")
+        if "found=0" in st: raise Lost("no paired AirPods found")
+        if "connected=0" in st:
+            self.cmd("connect")
+            if "connected=1" not in self.until(["connect "], 20): raise Lost("could not connect to the AirPods")
+            time.sleep(2)
+        self.cmd("open")
+        if not self.until(["opened"], 12): raise Lost("the AirPods refused the control channel")
+        # macOS usually holds the AirPods control session already. Asking once makes the
+        # AirPods drop it, but they then refuse us (0x85) until the session is released.
+        for i in range(5):
+            self.cmd("tx " + HANDSHAKE)
+            r = self.until(["rx 01000400", "closed", "eof"], 1.5)
+            if DEBUG: note(f"handshake {i + 1}: {r[:40] or 'no reply'}")
+            if r.startswith("rx 010004000000"): break
+            if r and not r.startswith("rx"): raise Lost("connection dropped")
+            self.cmd("tx " + RELEASE); self.until(["rx 03000400"], 1.5)
+        else: raise Lost("the AirPods would not hand over the session")
+        for h in SETUP: self.cmd("tx " + h)
+        self.stream(HEAD, False)          # makes the AirPods list their sensors
+        for _ in self.events(3): pass
+        self.cmd("tx " + SENSOR_ON); self.stream(HEART, True)
+    def stop(self):
+        self.stream(HEART, False); self.cmd("tx " + RELEASE); time.sleep(0.3)
+        self.cmd("close"); self.until(["closed", "eof"], 4); self.cmd("quit")
+
+def bpm_in(line):
+    if not line.startswith("rx "): return None
+    d = bytes.fromhex(line[3:]); i = d.rfind(SAMPLE)
+    r = d[i + 6:i + 24] if i >= 0 else b""
+    return (r[1], r[17] == 0) if len(r) == 18 and r[0] == 1 else None
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--seconds", type=float); p.add_argument("--json", action="store_true"); p.add_argument("--csv")
+    a = p.parse_args()
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+    b = Bridge(); end = time.time() + a.seconds if a.seconds else float("inf"); fails = 0
+    out = open(a.csv, "a") if a.csv else None
+    try:
+        while time.time() < end and fails < 5:
+            try:
+                note("Connecting..."); b.start(); note("Warming up. Keep the AirPods in your ears.")
+                last = time.time()
+                while time.time() < end:
+                    for line in b.events(1):
+                        if line.startswith(("closed", "eof")): raise Lost("connection dropped")
+                        s = bpm_in(line)
+                        if not s: continue
+                        last = time.time(); fails = 0
+                        if not s[1]: continue     # warm-up values are far off
+                        now = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+                        print(json.dumps({"time": now, "bpm": s[0]}) if a.json else f"{now[11:19]}  {s[0]} BPM", flush=True)
+                        if out: out.write(f"{now},{s[0]}\n"); out.flush()
+                        if time.time() >= end: break
+                    if time.time() - last > 20: raise Lost("no readings for 20 seconds")
+            except Lost as e:
+                fails += 1; note(f"{e}; retrying ({fails}/5)"); b.launch()
+    except KeyboardInterrupt: pass
+    finally:
+        try: b.stop()
+        except (OSError, Lost): pass
+    if fails >= 5: sys.exit("Gave up after 5 failed attempts.")
+main()
