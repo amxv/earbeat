@@ -4,15 +4,6 @@ set positional-arguments
 default:
     @just --list
 
-bootstrap *args:
-    python3 scripts/bootstrap.py "$@"
-
-bootstrap-clean:
-    python3 scripts/cleanup.py
-
-vercel-provision:
-    node scripts/provision-vercel.mjs
-
 fmt:
     cargo fmt --all
 
@@ -78,6 +69,3 @@ menubar-build:
 # Publish the Mac download of a pushed tag from this Mac
 release-mac version *args:
     ./scripts/release-mac.sh "$@"
-
-signing-provision:
-    node scripts/provision-signing.mjs

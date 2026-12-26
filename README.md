@@ -8,6 +8,14 @@ Live heart rate from your AirPods Pro 3, in the Mac menu bar and the terminal.
 
 The menu bar app needs a Mac with Apple silicon, macOS 14 or newer, and AirPods Pro 3 paired with it. On Linux there is only the command, which has not been tested with real AirPods yet.
 
+## Install
+
+```bash
+curl -fsSL https://earbeat.ashray.xyz/install.sh | sh
+```
+
+The [install guide](https://earbeat.ashray.xyz/docs/install) covers updating and removing it, and the [docs](https://earbeat.ashray.xyz/docs) cover the rest.
+
 ## Use it
 
 ```bash

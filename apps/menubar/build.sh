@@ -46,7 +46,7 @@ if [[ -n "${MACOS_SIGNING_KEY:-}" ]]; then
     tar -xzf "$download/tool.tar.gz" -C "$tools"
   fi
   certificate="$source_dir/signing/release.pem"
-  [[ -f "$certificate" ]] || { echo "No release certificate. Run signing-provision first." >&2; exit 1; }
+  [[ -f "$certificate" ]] || { echo "No release certificate in apps/menubar/signing" >&2; exit 1; }
   "$rcodesign" sign --pem-file "$MACOS_SIGNING_KEY" --pem-file "$certificate" \
     --binary-identifier "Contents/Helpers/earbeat:com.amxv.earbeat.menubar.cli" \
     --binary-identifier "Contents/Helpers/earbeat-bridge:com.amxv.earbeat.menubar.bridge" "$output" >/dev/null 2>&1 ||
