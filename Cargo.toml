@@ -1,6 +1,6 @@
 [package]
 name = "earbeat"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Live heart rate from your AirPods Pro 3, in the Mac menu bar and the terminal"
 license = "Apache-2.0"

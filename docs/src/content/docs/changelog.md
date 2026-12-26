@@ -5,6 +5,12 @@ order: 99
 category: Reference
 ---
 
+## 0.1.1 - 2026-12-26
+
+- The app no longer stops answering commands when a script asks for `earbeat status` thousands of times.
+- An update that is interrupted halfway no longer removes the app.
+- On Linux, `earbeat` is installed where your terminal finds it, in `~/.local/bin`. If you installed 0.1.0 and the command was not found, install again.
+
 ## 0.1.0 - 2026-12-26
 
 The first release.
