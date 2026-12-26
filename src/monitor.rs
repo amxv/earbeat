@@ -3,13 +3,15 @@
 //! Every new session can interrupt music, so the monitor holds one session for as long as it can, and
 //! never pulls the AirPods away from another device unless the user has just asked for readings.
 
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use crate::core::session::{Output, Session};
 use crate::link::{Link, LinkCommand, LinkEvent, Links};
 use crate::wire::{self, Message, State};
 
-const POLL: Duration = Duration::from_secs(3);
+/// For what the helper does not announce by itself: a new pairing, or Bluetooth being allowed.
+const POLL: Duration = Duration::from_secs(10);
 /// Opening takes a fraction of a second. When it takes longer, a new helper works better than waiting.
 const OPEN_WAIT: Duration = Duration::from_secs(2);
 const CONNECT_WAIT: Duration = Duration::from_secs(20);
@@ -27,9 +29,9 @@ enum Stage {
     },
     /// Asked for the device. No timeout: macOS may be asking the user about Bluetooth.
     Probing,
-    /// Not usable now. Asks again every few seconds.
+    /// Not usable now. The link reports when AirPods connect or disconnect.
     Waiting {
-        next: Instant,
+        next: Option<Instant>,
     },
     Connecting {
         until: Instant,
@@ -109,7 +111,7 @@ impl<L: Links> Monitor<L> {
         }
         self.resume(now);
         if let Stage::Waiting { next } = &mut self.stage {
-            *next = now;
+            *next = Some(now);
             self.show(State::Connecting);
         }
     }
@@ -153,8 +155,7 @@ impl<L: Links> Monitor<L> {
         match event {
             LinkEvent::Device { paired, connected } => self.device(paired, connected, now),
             LinkEvent::Denied => {
-                self.stage = Stage::Waiting { next: now + POLL };
-                self.show(State::Denied);
+                self.wait(State::Denied, now);
             }
             LinkEvent::Opened => {
                 if matches!(self.stage, Stage::Opening { .. }) {
@@ -168,7 +169,7 @@ impl<L: Links> Monitor<L> {
                 }
             }
             LinkEvent::Received(packet) => {
-                debug(&format!("Received({packet:02x?})"));
+                debug(|| format!("Received({packet:02x?})"));
                 if let Stage::Running { session, .. } = &mut self.stage {
                     let outputs = session.receive(&packet, now);
                     self.apply(outputs, now);
@@ -178,6 +179,30 @@ impl<L: Links> Monitor<L> {
                 Stage::Closing { .. } => self.closed(now),
                 _ => self.lose(&reason, now),
             },
+        }
+    }
+
+    /// When `tick` has something to do next. Until then, only events matter.
+    pub fn deadline(&self) -> Option<Instant> {
+        match &self.stage {
+            Stage::Idle | Stage::Probing => None,
+            Stage::Waiting { next } => *next,
+            Stage::Paused { until } | Stage::Connecting { until } | Stage::Opening { until } => {
+                Some(*until)
+            }
+            Stage::Ready { at } => Some(*at),
+            Stage::Running {
+                session,
+                last_value,
+                nudge,
+            } => {
+                if session.is_streaming() {
+                    Some((*nudge).max(*last_value + SILENCE))
+                } else {
+                    session.deadline()
+                }
+            }
+            Stage::Closing { close_at, until } => Some(close_at.unwrap_or(*until)),
         }
     }
 
@@ -194,9 +219,10 @@ impl<L: Links> Monitor<L> {
                     Err(error) => self.lose(&error.to_string(), now),
                 }
             }
-            Stage::Waiting { next } if now >= *next => {
-                *next = now + POLL;
-                self.send(LinkCommand::Status);
+            Stage::Waiting { next } => {
+                if next.take_if(|at| now >= *at).is_some() {
+                    self.send(LinkCommand::Status);
+                }
             }
             Stage::Connecting { until } if now >= *until => self.wait(State::Waiting, now),
             Stage::Ready { at } if now >= *at => {
@@ -299,7 +325,7 @@ impl<L: Links> Monitor<L> {
     }
 
     fn lose(&mut self, reason: &str, now: Instant) {
-        debug(reason);
+        debug(|| reason.to_owned());
         self.link = None;
         self.failures += 1;
         self.stage = Stage::Paused {
@@ -320,12 +346,15 @@ impl<L: Links> Monitor<L> {
     }
 
     fn wait(&mut self, state: State, now: Instant) {
-        self.stage = Stage::Waiting { next: now + POLL };
+        let announced = matches!(state, State::Waiting | State::Failed);
+        self.stage = Stage::Waiting {
+            next: (!announced).then(|| now + POLL),
+        };
         self.show(state);
     }
 
     fn send(&mut self, command: LinkCommand) {
-        debug(&format!("{command:02x?}"));
+        debug(|| format!("{command:02x?}"));
         if let Some(link) = &mut self.link {
             link.send(command);
         }
@@ -347,9 +376,10 @@ impl<L: Links> Monitor<L> {
 }
 
 /// `EARBEAT_DEBUG=1` shows each step on stderr.
-fn debug(line: &str) {
-    if std::env::var_os("EARBEAT_DEBUG").is_some() {
-        eprintln!("{} {line}", wire::now());
+fn debug(line: impl FnOnce() -> String) {
+    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var_os("EARBEAT_DEBUG").is_some());
+    if *ON {
+        eprintln!("{} {}", wire::now(), line());
     }
 }
 

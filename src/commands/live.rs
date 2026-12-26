@@ -119,62 +119,70 @@ impl Source {
 #[cfg(target_os = "linux")]
 mod linux {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::mpsc::{Receiver, channel};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
 
     use anyhow::Result;
 
+    use crate::link::LinkEvent;
     use crate::link::bluez::BluezLinks;
     use crate::monitor::Monitor;
     use crate::wire::Message;
 
+    enum Event {
+        Link(u64, LinkEvent),
+        Stop,
+    }
+
     pub struct Worker {
-        stopping: Arc<AtomicBool>,
+        events: Sender<Event>,
         thread: JoinHandle<()>,
     }
 
     impl Worker {
         pub fn stop(self) {
-            self.stopping.store(true, Ordering::Relaxed);
+            let _ = self.events.send(Event::Stop);
             let _ = self.thread.join();
         }
     }
 
     pub fn start(device: Option<String>) -> Result<(Receiver<Message>, Worker)> {
-        let stopping = Arc::new(AtomicBool::new(false));
-        let interrupted = stopping.clone();
-        ctrlc::set_handler(move || interrupted.store(true, Ordering::Relaxed))?;
+        let (events, incoming) = channel();
+        let interrupted = events.clone();
+        ctrlc::set_handler(move || {
+            let _ = interrupted.send(Event::Stop);
+        })?;
+        let from_link = events.clone();
+        let mut monitor = Monitor::new(BluezLinks {
+            device,
+            sink: Arc::new(move |number, event| {
+                let _ = from_link.send(Event::Link(number, event));
+            }),
+        });
         let (sender, messages) = channel();
-        let quit = stopping.clone();
         let thread = thread::spawn(move || {
-            let (events, incoming) = channel();
-            let mut monitor = Monitor::new(BluezLinks {
-                device,
-                sink: Arc::new(move |number, event| {
-                    let _ = events.send((number, event));
-                }),
-            });
             monitor.start(Instant::now());
-            loop {
-                if let Ok((number, event)) = incoming.recv_timeout(Duration::from_millis(100)) {
-                    monitor.event(number, event, Instant::now());
-                }
-                let now = Instant::now();
-                if quit.load(Ordering::Relaxed) {
-                    monitor.stop(now);
-                    if monitor.is_idle() {
-                        return;
-                    }
-                }
-                monitor.tick(now);
+            let mut stopping = false;
+            while !(stopping && monitor.is_idle()) {
+                monitor.tick(Instant::now());
                 for message in monitor.take_messages() {
                     let _ = sender.send(message);
                 }
+                let wait = monitor.deadline().map_or(Duration::MAX, |at| {
+                    at.saturating_duration_since(Instant::now())
+                });
+                match incoming.recv_timeout(wait) {
+                    Ok(Event::Link(number, event)) => monitor.event(number, event, Instant::now()),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => {
+                        stopping = true;
+                        monitor.stop(Instant::now());
+                    }
+                }
             }
         });
-        Ok((messages, Worker { stopping, thread }))
+        Ok((messages, Worker { events, thread }))
     }
 }
 

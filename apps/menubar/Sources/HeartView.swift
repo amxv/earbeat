@@ -1,99 +1,106 @@
-import SwiftUI
+import AppKit
 
-/// The top of the menu: the current value and the last ten minutes.
-struct HeartView: View {
-    static let size = NSSize(width: 280, height: 148)
-    @ObservedObject var model: HeartModel
+/// The top of the menu: the current value and the last ten minutes. It draws itself and exists only
+/// while the menu is open, which costs far less than SwiftUI.
+final class HeartView: NSView {
+    private static let inset: CGFloat = 14
+    var model: HeartModel { didSet { refresh() } }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            header.frame(height: 44)
-            HeartChart(samples: model.samples).frame(height: 42)
-            summary
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(width: Self.size.width, height: Self.size.height)
+    init(model: HeartModel) {
+        self.model = model
+        super.init(frame: NSRect(x: 0, y: 0, width: 280, height: 148))
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        refresh()
     }
 
-    @ViewBuilder private var header: some View {
-        if let bpm = model.bpm {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text("\(bpm)")
-                    .font(.system(size: 42, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                Text("BPM")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-            .accessibilityElement(children: .combine)
-        } else {
-            Text(model.message)
-                .font(.system(size: 13))
-                .foregroundStyle(model.state == .off ? .secondary : .primary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxHeight: .infinity, alignment: .center)
-        }
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+
+    private func refresh() {
+        needsDisplay = true
+        setAccessibilityValue(model.bpm.map { "\($0) beats per minute" } ?? model.message)
     }
 
-    private var summary: some View {
-        let values = model.samples.map(\.bpm)
-        return HStack {
-            if let low = values.min(), let high = values.max() {
-                Text("Low \(low)")
-                Spacer()
-                Text("Average \(Int((Double(values.reduce(0, +)) / Double(values.count)).rounded()))")
-                Spacer()
-                Text("High \(high)")
-            } else {
-                Text("The last 10 minutes appear here")
-            }
-        }
-        .font(.system(size: 11))
-        .monospacedDigit()
-        .foregroundStyle(.secondary)
-        .frame(height: 14)
+    override func draw(_ dirtyRect: NSRect) {
+        let width = bounds.width - 2 * Self.inset
+        drawHeader(in: NSRect(x: Self.inset, y: 10, width: width, height: 44))
+        let samples = model.recent
+        drawChart(samples, in: NSRect(x: Self.inset, y: 64, width: width, height: 42))
+        drawSummary(samples, in: NSRect(x: Self.inset, y: 114, width: width, height: 16))
     }
-}
 
-private struct HeartChart: View {
-    let samples: [HeartModel.Sample]
-
-    var body: some View {
-        Canvas { context, size in
-            var base = Path()
-            base.move(to: CGPoint(x: 0, y: size.height - 0.5))
-            base.addLine(to: CGPoint(x: size.width, y: size.height - 0.5))
-            context.stroke(base, with: .color(.secondary.opacity(0.25)), lineWidth: 1)
-
-            guard let last = samples.last, let first = samples.first else { return }
-            let values = samples.map { Double($0.bpm) }
-            let middle = (values.min()! + values.max()!) / 2
-            // At least 20 BPM tall, so that a resting heart doesn't look dramatic.
-            let half = max((values.max()! - values.min()!) / 2, 10)
-            // Starts at two minutes wide, then grows to the whole window.
-            let span = min(max(last.date.timeIntervalSince(first.date), 120), HeartModel.window)
-            func point(_ sample: HeartModel.Sample) -> CGPoint {
-                CGPoint(
-                    x: size.width * (1 - last.date.timeIntervalSince(sample.date) / span),
-                    y: 3 + (size.height - 8) * (1 - (Double(sample.bpm) - middle + half) / (2 * half))
-                )
-            }
-            var line = Path()
-            var previous: Date?
-            for sample in samples {
-                // Leave gaps where there were no readings.
-                if let previous, sample.date.timeIntervalSince(previous) < 6 {
-                    line.addLine(to: point(sample))
-                } else {
-                    line.move(to: point(sample))
-                }
-                previous = sample.date
-            }
-            context.stroke(line, with: .color(.red), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-            let end = point(last)
-            context.fill(Path(ellipseIn: CGRect(x: end.x - 4.5, y: end.y - 2.5, width: 5, height: 5)), with: .color(.red))
+    private func drawHeader(in area: NSRect) {
+        guard let bpm = model.bpm else {
+            let text = NSAttributedString(string: model.message, attributes: [
+                .font: NSFont.systemFont(ofSize: 13),
+                .foregroundColor: model.state == .off ? NSColor.secondaryLabelColor : NSColor.labelColor,
+            ])
+            let height = text.boundingRect(with: area.size, options: .usesLineFragmentOrigin).height
+            text.draw(in: NSRect(x: area.minX, y: area.midY - height / 2, width: area.width, height: height + 1))
+            return
         }
-        .accessibilityHidden(true)
+        let system = NSFont.monospacedDigitSystemFont(ofSize: 42, weight: .semibold)
+        let font = system.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 42) } ?? system
+        let value = NSAttributedString(string: "\(bpm)", attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+        let unitFont = NSFont.systemFont(ofSize: 13, weight: .medium)
+        let unit = NSAttributedString(string: "BPM", attributes: [
+            .font: unitFont, .foregroundColor: NSColor.secondaryLabelColor,
+        ])
+        let top = area.midY - value.size().height / 2
+        value.draw(at: NSPoint(x: area.minX, y: top))
+        unit.draw(at: NSPoint(x: area.minX + value.size().width + 5, y: top + font.ascender - unitFont.ascender))
+    }
+
+    private func drawChart(_ samples: ArraySlice<HeartModel.Sample>, in area: NSRect) {
+        NSColor.separatorColor.setFill()
+        NSRect(x: area.minX, y: area.maxY - 1, width: area.width, height: 1).fill()
+
+        guard let first = samples.first, let last = samples.last,
+              let low = samples.lazy.map(\.bpm).min(), let high = samples.lazy.map(\.bpm).max() else { return }
+        let middle = (Double(low) + Double(high)) / 2
+        // At least 20 BPM tall, so that a resting heart doesn't look dramatic.
+        let half = max((Double(high) - Double(low)) / 2, 10)
+        // Starts at two minutes wide, then grows to the whole window.
+        let span = min(max(last.time - first.time, 120), HeartModel.window)
+        func point(_ sample: HeartModel.Sample) -> NSPoint {
+            NSPoint(
+                x: area.minX + area.width * (1 - (last.time - sample.time) / span),
+                y: area.minY + 3 + (area.height - 8) * (1 - (Double(sample.bpm) - middle + half) / (2 * half))
+            )
+        }
+        let line = NSBezierPath()
+        line.lineWidth = 1.5
+        line.lineCapStyle = .round
+        line.lineJoinStyle = .round
+        var previous = -Double.infinity
+        for sample in samples {
+            // Leave gaps where there were no readings.
+            if sample.time - previous < 6 { line.line(to: point(sample)) } else { line.move(to: point(sample)) }
+            previous = sample.time
+        }
+        NSColor.systemRed.set()
+        line.stroke()
+        let end = point(last)
+        NSBezierPath(ovalIn: NSRect(x: end.x - 4.5, y: end.y - 2.5, width: 5, height: 5)).fill()
+    }
+
+    private func drawSummary(_ samples: ArraySlice<HeartModel.Sample>, in area: NSRect) {
+        func draw(_ text: String, at position: CGFloat) {
+            let text = NSAttributedString(string: text, attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
+                .foregroundColor: NSColor.secondaryLabelColor,
+            ])
+            text.draw(at: NSPoint(x: area.minX + (area.width - text.size().width) * position, y: area.minY))
+        }
+        guard let low = samples.lazy.map(\.bpm).min(), let high = samples.lazy.map(\.bpm).max() else {
+            draw("The last 10 minutes appear here", at: 0)
+            return
+        }
+        let total = samples.reduce(0) { $0 + Int($1.bpm) }
+        draw("Low \(low)", at: 0)
+        draw("Average \(Int((Double(total) / Double(samples.count)).rounded()))", at: 0.5)
+        draw("High \(high)", at: 1)
     }
 }

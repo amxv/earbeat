@@ -27,7 +27,7 @@ done
   -o "$output/Contents/MacOS/earbeat-menubar"
 install -m 755 "$cli" "$output/Contents/Helpers/earbeat"
 /usr/bin/clang -O2 -Wall -Wextra -Wno-unused-parameter -Werror -fobjc-arc -target arm64-apple-macos14.0 \
-  -framework Cocoa -framework CoreBluetooth -framework IOBluetooth \
+  -framework Foundation -framework CoreBluetooth -framework IOBluetooth \
   "$source_dir/Bridge/main.m" -o "$output/Contents/Helpers/earbeat-bridge"
 
 if [[ -n "${MACOS_SIGNING_KEY:-}" ]]; then

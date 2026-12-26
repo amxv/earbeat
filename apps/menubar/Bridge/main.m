@@ -2,8 +2,8 @@
 // The engine (src/link/bridge.rs) writes one command per line and reads one event per line. It starts a
 // new helper for every attempt, because only the first channel a process opens is reliable. The helper
 // closes the channel and quits when its input ends. Everything runs on the main queue.
-#import <Cocoa/Cocoa.h>
 #import <CoreBluetooth/CoreBluetooth.h>
+#import <Foundation/Foundation.h>
 #import <IOBluetooth/IOBluetooth.h>
 #import <sys/socket.h>
 
@@ -56,6 +56,23 @@ static void reportDevice(void) {
     emit([NSString stringWithFormat:@"device paired=%d connected=%d", device != nil, device.isConnected]);
 }
 
+// Reports AirPods coming and going, so that nothing has to ask again and again.
+@interface Watcher : NSObject
+@end
+
+@implementation Watcher
+- (void)watch:(IOBluetoothDevice *)device {
+    if (device.isConnected) [device registerForDisconnectNotification:self selector:@selector(changed:device:)];
+}
+- (void)changed:(IOBluetoothUserNotification *)notification device:(IOBluetoothDevice *)device {
+    if (![device.name containsString:@"AirPods"]) return;
+    [self watch:device];
+    reportDevice();
+}
+@end
+
+static Watcher *watcher;
+
 static void readChannel(int fd) {
     uint8_t bytes[8192];
     ssize_t size = recv(fd, bytes, sizeof bytes, MSG_DONTWAIT);
@@ -107,6 +124,11 @@ static void sendPacket(NSString *hex) {
 
 static void run(NSString *line) {
     if ([line isEqual:@"status"]) {
+        if (!watcher) {
+            watcher = [Watcher new];
+            [IOBluetoothDevice registerForConnectNotifications:watcher selector:@selector(changed:device:)];
+            [watcher watch:findDevice()];
+        }
         reportDevice();
     } else if ([line isEqual:@"connect"]) {
         [findDevice() openConnection];
@@ -143,12 +165,10 @@ static void readInput(NSMutableData *pending) {
 int main(void) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
-        [NSApplication sharedApplication];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         NSMutableData *pending = [NSMutableData new];
         inputSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, STDIN_FILENO, 0, dispatch_get_main_queue());
         dispatch_source_set_event_handler(inputSource, ^{ readInput(pending); });
         dispatch_resume(inputSource);
-        [NSApp run];
+        CFRunLoopRun();
     }
 }

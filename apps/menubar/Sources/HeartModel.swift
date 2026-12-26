@@ -1,21 +1,21 @@
 import Foundation
 
 /// What the menu bar and the menu show.
-final class HeartModel: ObservableObject {
+struct HeartModel {
     struct Sample {
-        let date: Date
-        let bpm: Int
+        let time: TimeInterval
+        let bpm: UInt8
     }
 
     static let window: TimeInterval = 10 * 60
 
-    @Published private(set) var state = EngineMessage.State.off
-    @Published private(set) var message = "Starting"
-    @Published private(set) var monitoring = false
-    @Published private(set) var bpm: Int?
-    @Published private(set) var samples: [Sample] = []
+    private(set) var state = EngineMessage.State.off
+    private(set) var message = "Starting"
+    private(set) var monitoring = false
+    private(set) var bpm: Int?
+    private(set) var samples: [Sample] = []
 
-    func update(_ update: EngineMessage, at now: Date = Date()) {
+    mutating func update(_ update: EngineMessage, at now: TimeInterval = Date.timeIntervalSinceReferenceDate) {
         if let state = update.state {
             self.state = state
             message = update.message ?? ""
@@ -23,8 +23,17 @@ final class HeartModel: ObservableObject {
             bpm = update.bpm
         } else if let bpm = update.bpm {
             self.bpm = bpm
-            samples.append(Sample(date: now, bpm: bpm))
-            samples.removeAll { now.timeIntervalSince($0.date) > Self.window }
+            samples.append(Sample(time: now, bpm: UInt8(clamping: bpm)))
+            // Drops a minute at a time instead of moving the whole list every second.
+            if let first = samples.first, now - first.time > Self.window + 60 {
+                samples.removeAll { now - $0.time > Self.window }
+            }
         }
+    }
+
+    /// The samples to show: those within the window.
+    var recent: ArraySlice<Sample> {
+        guard let last = samples.last else { return [] }
+        return samples.drop { last.time - $0.time > Self.window }
     }
 }

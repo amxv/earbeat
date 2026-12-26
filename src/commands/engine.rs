@@ -73,7 +73,11 @@ pub fn run(bridge: Option<PathBuf>) -> Result<()> {
     let mut clients: Vec<(u64, UnixStream)> = vec![];
     let mut leaving = !to_app(&monitor.status());
     loop {
-        let event = incoming.recv_timeout(Duration::from_millis(100));
+        // Sleeps until a packet, a command or a deadline, so that waiting costs nothing.
+        let wait = monitor.deadline().map_or(Duration::MAX, |at| {
+            at.saturating_duration_since(Instant::now())
+        });
+        let event = incoming.recv_timeout(wait);
         let now = Instant::now();
         match event {
             Ok(Event::Link(number, event)) => monitor.event(number, event, now),

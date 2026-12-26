@@ -30,6 +30,19 @@ On macOS, the app starts `earbeat engine`, and the engine starts `earbeat-bridge
 - **No hidden connecting.** macOS and iPhones share AirPods. Only something the user just did, such as **Start Monitoring** or `earbeat live`, connects them to this Mac. In the background Earbeat waits until they are connected.
 - **Five failures, then rest.** After that it waits for the AirPods to reconnect or for the user, because each attempt can disturb audio.
 
+### Staying light
+
+Measured on an M-series MacBook Air, in a release build. Keep it at least this good.
+
+| | CPU | Memory |
+| --- | --- | --- |
+| Monitoring off | none | 23 MB |
+| Live, menu closed | about 0.5% of one core | 26 MB |
+
+- **Nothing polls.** The engine sleeps until a packet, a command or the monitor's next deadline. The helper reports AirPods that connect or disconnect.
+- **The menu bar number changes at most every five seconds.** macOS redraws the item for every screen on each change, and that is nearly all the CPU Earbeat uses.
+- **The menu draws itself with AppKit** and exists only while it is open. SwiftUI took 6 MB more.
+
 ### Talking to the AirPods
 
 1. Open the control channel, L2CAP PSM `0x1001`, and send the handshake. If macOS holds the session, the AirPods drop it but refuse us with `0x85`.

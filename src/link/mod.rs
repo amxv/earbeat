@@ -34,7 +34,7 @@ pub enum LinkEvent {
 }
 
 /// One connection attempt. Dropping it closes the channel.
-pub trait Link {
+pub trait Link: Send {
     fn send(&mut self, command: LinkCommand);
 }
 

@@ -1,11 +1,10 @@
-use std::cell::RefCell;
 use std::io;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::core::packets::{self, Sensor};
 
-type Log = Rc<RefCell<Vec<LinkCommand>>>;
+type Log = Arc<Mutex<Vec<LinkCommand>>>;
 
 struct FakeLinks(Log);
 struct FakeLink(Log);
@@ -18,7 +17,7 @@ impl Links for FakeLinks {
 
 impl Link for FakeLink {
     fn send(&mut self, command: LinkCommand) {
-        self.0.borrow_mut().push(command);
+        self.0.lock().unwrap().push(command);
     }
 }
 
@@ -42,6 +41,8 @@ impl Bench {
         for _ in 0..seconds * 10 {
             self.now += Duration::from_millis(100);
             self.monitor.tick(self.now);
+            // The engine sleeps until the deadline, so one in the past would keep it spinning.
+            assert!(self.monitor.deadline().is_none_or(|at| at > self.now));
         }
     }
 
@@ -77,7 +78,8 @@ impl Bench {
 
     fn sent(&self, command: &LinkCommand) -> usize {
         self.log
-            .borrow()
+            .lock()
+            .unwrap()
             .iter()
             .filter(|sent| *sent == command)
             .count()
@@ -192,7 +194,7 @@ fn stopping_releases_the_session_before_closing() {
     assert_eq!(bench.monitor.state, State::Off);
     assert!(!bench.monitor.is_idle());
     bench.after(1);
-    let log = bench.log.borrow().clone();
+    let log = bench.log.lock().unwrap().clone();
     assert_eq!(
         log[log.len() - 2..],
         [

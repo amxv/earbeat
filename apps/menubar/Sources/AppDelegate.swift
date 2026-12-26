@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
@@ -10,11 +9,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var relaunching = false
     // Capture the RUNNING version immediately: on-disk Info.plist may later change.
     private let launchVersion = Bundle.main.object(forInfoDictionaryKey: versionKey) as? String ?? "unknown"
-    private var versionTimer: Timer?
-    private let model = HeartModel()
+    private var model = HeartModel()
+    private let heartItem = NSMenuItem()
+    private var shown: (state: EngineMessage.State, monitoring: Bool, bpm: Int?, at: TimeInterval)?
     private lazy var engine = Engine { [weak self] message in
-        self?.model.update(message)
-        self?.showStatus()
+        guard let self else { return }
+        self.model.update(message)
+        (self.heartItem.view as? HeartView)?.model = self.model
+        self.showStatus()
     }
     private lazy var monitorItem = makeItem("Start Monitoring", #selector(toggleMonitoring), "heart")
     private lazy var settingsItem = makeItem("Open Bluetooth Settings…", #selector(openBluetoothSettings), "gear")
@@ -33,11 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         status.button?.imagePosition = .imageLeading
         menu.delegate = self
         menu.autoenablesItems = false
-        let heart = NSMenuItem()
-        let view = NSHostingView(rootView: HeartView(model: model))
-        view.frame = NSRect(origin: .zero, size: HeartView.size)
-        heart.view = view
-        menu.addItem(heart)
+        menu.addItem(heartItem)
         menu.addItem(.separator())
         menu.addItem(monitorItem)
         menu.addItem(settingsItem)
@@ -51,34 +49,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(makeItem("Quit \(product)", #selector(quit), "xmark.circle"))
         status.menu = menu
-        refreshPreferences()
         showStatus()
         engine.launch()
-        versionTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            self?.relaunchIfUpdated()
-        }
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        versionTimer?.invalidate()
-    }
-
+    /// macOS redraws the item for every screen on each change, which is nearly all the work this app
+    /// does. So a new number waits up to five seconds here. The open menu always has the latest.
     private func showStatus() {
-        let symbol: String
-        switch model.state {
-        case .live: symbol = "heart.fill"
-        case .waiting, .connecting, .warmingUp, .noSignal, .notWorn: symbol = "heart"
-        case .off: symbol = "heart.slash"
-        case .notPaired, .denied, .failed: symbol = "exclamationmark.triangle"
+        let now = ProcessInfo.processInfo.systemUptime
+        if let shown, shown.state == model.state, shown.monitoring == model.monitoring,
+           shown.bpm == model.bpm || now - shown.at < 5 { return }
+
+        if shown?.state != model.state {
+            let symbol = switch model.state {
+            case .live: "heart.fill"
+            case .waiting, .connecting, .warmingUp, .noSignal, .notWorn: "heart"
+            case .off: "heart.slash"
+            case .notPaired, .denied, .failed: "exclamationmark.triangle"
+            }
+            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: model.message)
+            image?.isTemplate = true
+            status.button?.image = image
+            status.button?.toolTip = "\(product): \(model.message)"
+            settingsItem.isHidden = model.state != .denied
         }
-        let spoken = model.bpm.map { "\($0) beats per minute" } ?? model.message
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: spoken)
-        image?.isTemplate = true
-        status.button?.image = image
+        if shown?.monitoring != model.monitoring {
+            monitorItem.title = model.monitoring ? "Stop Monitoring" : "Start Monitoring"
+        }
         status.button?.title = model.bpm.map { " \($0)" } ?? ""
-        status.button?.toolTip = "\(product): \(spoken)"
-        monitorItem.title = model.monitoring ? "Stop Monitoring" : "Start Monitoring"
-        settingsItem.isHidden = model.state != .denied
+        shown = (model.state, model.monitoring, model.bpm, now)
     }
 
     @objc private func toggleMonitoring() { engine.setMonitoring(!model.monitoring) }
@@ -89,7 +88,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    func menuDidClose(_ menu: NSMenu) { heartItem.view = nil }
+
     func menuWillOpen(_ menu: NSMenu) {
+        heartItem.view = HeartView(model: model)
         relaunchIfUpdated()
         refreshPreferences()
     }

@@ -3,14 +3,17 @@
 use std::io;
 use std::process::Command;
 use std::thread;
+use std::time::Duration;
 
 use bluer::l2cap::{SeqPacket, SocketAddr};
 use bluer::{Address, AddressType};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::time::timeout;
 
 use super::{Link, LinkCommand, LinkEvent, Links, Sink};
 
 const CONTROL_PSM: u16 = 0x1001;
+const LOOK_AGAIN: Duration = Duration::from_secs(10);
 
 pub struct BluezLinks {
     /// The AirPods to use, instead of the first paired device with "AirPods" in its name.
@@ -52,8 +55,21 @@ async fn serve(
 ) -> io::Result<()> {
     let mut channel: Option<SeqPacket> = None;
     let mut buffer = vec![0; 8192];
+    let mut away = false;
     loop {
         let command = match &channel {
+            // bluetoothctl announces nothing, so while the AirPods are away, look again now and then.
+            None if away => match timeout(LOOK_AGAIN, commands.recv()).await {
+                Ok(command) => command,
+                Err(_) => {
+                    let now = status(device.as_deref())?;
+                    away = is_away(&now);
+                    if !away {
+                        emit(now);
+                    }
+                    continue;
+                }
+            },
             None => commands.recv().await,
             Some(open) => tokio::select! {
                 command = commands.recv() => command,
@@ -71,12 +87,18 @@ async fn serve(
         };
         match command {
             None => return Ok(()),
-            Some(LinkCommand::Status) => emit(status(device.as_deref())?),
+            Some(LinkCommand::Status) => {
+                let now = status(device.as_deref())?;
+                away = is_away(&now);
+                emit(now);
+            }
             Some(LinkCommand::Connect) => {
                 if let Some(address) = address(device.as_deref())? {
                     bluetoothctl(&["connect", &address])?;
                 }
-                emit(status(device.as_deref())?);
+                let now = status(device.as_deref())?;
+                away = is_away(&now);
+                emit(now);
             }
             Some(LinkCommand::Open) => {
                 let address: Address = address(device.as_deref())?
@@ -97,6 +119,16 @@ async fn serve(
             }
         }
     }
+}
+
+fn is_away(event: &LinkEvent) -> bool {
+    matches!(
+        event,
+        LinkEvent::Device {
+            paired: true,
+            connected: false
+        }
+    )
 }
 
 fn bluetoothctl(args: &[&str]) -> io::Result<String> {

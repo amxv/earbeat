@@ -120,6 +120,18 @@ impl Session {
         }
     }
 
+    /// When `tick` has something to do next.
+    pub fn deadline(&self) -> Option<Instant> {
+        match self.phase {
+            Phase::Handshake { until }
+            | Phase::Release { until }
+            | Phase::Reporting { until, .. }
+            | Phase::Settling { until }
+            | Phase::SensorStarting { until } => Some(until),
+            Phase::NotWorn | Phase::Streaming | Phase::Ended => None,
+        }
+    }
+
     /// Asks for values again, after they stopped coming.
     pub fn nudge(&mut self) -> Vec<Output> {
         vec![self.stream(Sensor::HeartRate, true)]
