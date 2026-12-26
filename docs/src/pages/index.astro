@@ -1,0 +1,503 @@
+---
+import "@fontsource-variable/instrument-sans/wdth.css";
+import "@fontsource-variable/sometype-mono/wght.css";
+import BaseLayout from "zuedocs/layouts/BaseLayout.astro";
+import { primaryNav, siteConfig } from "../data/docs";
+import { command, messages, readings } from "../data/strip";
+
+// The pen's trace: one point per printed line, so each reading sits next to its own text.
+const scale = [90, 100, 110, 120, 130];
+const across = (bpm: number) => ((bpm - 85) / 50) * 100;
+const points = readings.map(({ bpm }, row) => `${across(bpm)},${row + 0.5}`).join(" ");
+const last = readings[readings.length - 1];
+---
+
+<BaseLayout
+  title="Earbeat: heart rate from your AirPods Pro 3 on a Mac"
+  description={siteConfig.description}
+  siteConfig={siteConfig}
+  primaryNav={primaryNav}
+>
+  <div class="bench">
+    <section class="shell top">
+      <div class="pitch">
+        <h1>Your AirPods can feel your heart beat.</h1>
+        <p class="lede">
+          Earbeat puts the heart rate from your AirPods Pro 3 in your Mac's menu bar and terminal.
+        </p>
+        <div class="install">
+          <code id="install">{siteConfig.installCommand}</code>
+          <button type="button" data-copy>Copy</button>
+        </div>
+        <p class="needs">Free and open source. For Macs with Apple silicon. <a href="/docs/install">Install guide</a></p>
+      </div>
+
+      <figure class="strip" aria-label="Output of earbeat live, plotted">
+        <div class="paper">
+          <div class="roll">
+            <p class="line typed">$ {command}</p>
+            {messages.map((message) => <p class="line note">{message}</p>)}
+            <div class="scale" aria-hidden="true">
+              {scale.map((bpm) => <span style={`left:${across(bpm)}%`}>{bpm}</span>)}
+            </div>
+            <div class="record">
+              <ol>
+                {readings.map(({ time, bpm }) => (
+                  <li class="line"><span>{time}</span>{"  "}<b>{String(bpm).padStart(3)}</b> BPM</li>
+                ))}
+              </ol>
+              <div class="plot" aria-hidden="true">
+                {scale.map((bpm) => <i style={`left:${across(bpm)}%`}></i>)}
+                <svg viewBox={`0 0 100 ${readings.length}`} preserveAspectRatio="none">
+                  <polyline points={points} />
+                </svg>
+                <em style={`left:${across(last.bpm)}%`}></em>
+              </div>
+            </div>
+          </div>
+        </div>
+        <figcaption>Real output, with simulated AirPods.</figcaption>
+      </figure>
+    </section>
+
+    <section class="shell uses">
+      <article class="glance">
+        <div>
+          <h2>A number you can glance at</h2>
+          <p>Your heart rate sits in the menu bar. Click it to see the last ten minutes.</p>
+          <a href="/docs/menu-bar">The menu bar app</a>
+        </div>
+        <div class="menu">
+          <img class="on-light" src="/menu-light.png" width="280" height="148" alt="Earbeat's menu: 69 BPM, a chart of the last ten minutes, and the low, average and high" />
+          <img class="on-dark" src="/menu-dark.png" width="280" height="148" alt="Earbeat's menu: 69 BPM, a chart of the last ten minutes, and the low, average and high" />
+          <p>Stop Monitoring</p>
+          <p>Configure <span>›</span></p>
+        </div>
+      </article>
+
+      <article>
+        <h2>Readings you can use</h2>
+        <p>Pipe them into your own script, or save a whole run.</p>
+        <pre>earbeat live --json | jq .bpm
+earbeat live --csv run.csv</pre>
+        <a href="/docs/commands">All commands</a>
+      </article>
+
+      <article>
+        <h2>It minds its own business</h2>
+        <p>
+          Take your AirPods out and it waits. Put them back in and it carries on. While it reads, it uses about 0.5% of
+          one core, and your readings never leave your computer.
+        </p>
+        <a href="/docs/good-to-know">Limits and privacy</a>
+      </article>
+    </section>
+
+    <section class="shell honest">
+      <h2>Before you install</h2>
+      <ul>
+        <li>Apple doesn't document how AirPods send heart rate, so an update could break Earbeat.</li>
+        <li>While it reads, macOS may not show your AirPods' battery level or noise control.</li>
+        <li>Stopping it can interrupt sound for a few seconds. In our tests, starting it didn't.</li>
+        <li>On Linux there is only the command, not yet tested with real AirPods.</li>
+        <li>It is not a medical device, and Apple has nothing to do with it.</li>
+      </ul>
+    </section>
+  </div>
+</BaseLayout>
+
+<script>
+  const button = document.querySelector<HTMLButtonElement>("[data-copy]");
+  button?.addEventListener("click", async () => {
+    await navigator.clipboard.writeText(document.querySelector("#install")?.textContent ?? "");
+    button.textContent = "Copied";
+    setTimeout(() => (button.textContent = "Copy"), 1600);
+  });
+</script>
+
+<style is:global>
+  /* This page's own colors: a sage instrument case around warm chart paper. The docs keep theirs.
+     [data-theme] outranks the theme's own colors, whichever order the build puts them in. */
+  :root[data-theme]:has(.bench) {
+    --bg: #dbe3dc;
+    --surface: #e6ece6;
+    --ink: #18231d;
+    --muted: #4b5a51;
+    --line: #b9c6bc;
+    --surface-muted: #d2dbd3;
+    --surface-hover: #cdd8cf;
+  }
+  :root[data-theme="dark"]:has(.bench) {
+    --bg: #121a16;
+    --surface: #18221d;
+    --ink: #e9efe9;
+    --muted: #9dada2;
+    --line: #2b3831;
+    --surface-muted: #0f1612;
+    --surface-hover: #1b2620;
+  }
+</style>
+
+<style>
+  .bench {
+    --paper: #fbf5e9;
+    --print: #2a2622;
+    --rule: #efcfc2;
+    --pen: #d6281f;
+    --row: 1.95rem;
+    --mono: "Sometype Mono Variable", ui-monospace, monospace;
+    font-family: "Instrument Sans Variable", sans-serif;
+    font-size: 1.15rem;
+  }
+  :global([data-theme="dark"]) .bench {
+    --paper: #ece4d3;
+    --rule: #dcbcae;
+  }
+  h1,
+  h2 {
+    margin: 0;
+    font-family: inherit;
+    text-wrap: balance;
+  }
+  h2 {
+    font-size: 1.55rem;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.015em;
+  }
+  p {
+    margin: 0;
+  }
+  a {
+    text-decoration: underline;
+    text-decoration-color: var(--signal);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.25em;
+  }
+  a:hover {
+    color: var(--signal);
+  }
+
+  .top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 33rem);
+    gap: 4.5rem;
+  }
+  .pitch {
+    padding: 6.5rem 0 4rem;
+  }
+  h1 {
+    font-size: clamp(3.1rem, 6.2vw, 5.4rem);
+    font-stretch: 78%;
+    font-weight: 650;
+    line-height: 0.95;
+    letter-spacing: -0.03em;
+  }
+  .lede {
+    max-width: 27rem;
+    margin-top: 1.8rem;
+    font-size: 1.45rem;
+    line-height: 1.4;
+  }
+  .install {
+    display: flex;
+    margin-top: 2.4rem;
+    border: 1.5px solid var(--ink);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .install code {
+    flex: 1;
+    min-width: 0;
+    padding: 0.95rem 1.1rem;
+    font: 500 0.98rem/1.45 var(--mono);
+    overflow-wrap: anywhere;
+  }
+  .install button {
+    width: 5.2rem;
+    border: 0;
+    background: var(--ink);
+    color: var(--bg);
+    font: 600 1rem "Instrument Sans Variable", sans-serif;
+    cursor: pointer;
+  }
+  .install button:hover {
+    background: var(--pen);
+    color: #fff;
+  }
+  button:focus-visible,
+  a:focus-visible {
+    outline: 3px solid var(--signal);
+    outline-offset: 2px;
+  }
+  .needs {
+    margin-top: 1rem;
+    color: var(--muted);
+    font-size: 1.05rem;
+  }
+
+  /* The strip hangs out of the header, and the pen writes it from top to bottom once. */
+  .strip {
+    margin: 0;
+  }
+  .paper {
+    overflow: hidden;
+    filter: drop-shadow(0 14px 18px rgb(24 35 29 / 0.2));
+  }
+  .roll {
+    padding: 2.2rem 1.7rem 3.4rem;
+    background: var(--paper);
+    color: var(--print);
+    font-family: var(--mono);
+    clip-path: polygon(
+      0 0, 100% 0, 100% 98.4%, 95% 100%, 90% 98.4%, 85% 100%, 80% 98.4%, 75% 100%, 70% 98.4%, 65% 100%, 60% 98.4%,
+      55% 100%, 50% 98.4%, 45% 100%, 40% 98.4%, 35% 100%, 30% 98.4%, 25% 100%, 20% 98.4%, 15% 100%, 10% 98.4%, 5% 100%,
+      0 98.4%
+    );
+    animation: feed 2.6s cubic-bezier(0.3, 0.1, 0.3, 1) both;
+  }
+  .line {
+    height: var(--row);
+    margin: 0;
+    font-size: 1.02rem;
+    line-height: var(--row);
+    white-space: pre;
+  }
+  .typed {
+    font-weight: 700;
+  }
+  .note {
+    color: #7a6d62;
+  }
+  .scale,
+  .plot {
+    position: relative;
+    margin-left: 13.5rem;
+  }
+  .scale {
+    height: 1.7rem;
+    margin-top: 0.9rem;
+    font-size: 0.82rem;
+    color: #8f5a4a;
+  }
+  .scale span {
+    position: absolute;
+    transform: translateX(-50%);
+  }
+  .record {
+    position: relative;
+    background: repeating-linear-gradient(var(--rule) 0 1px, transparent 1px var(--row));
+    border-bottom: 1px solid var(--rule);
+  }
+  ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li span {
+    color: #7a6d62;
+  }
+  li b {
+    font-weight: 700;
+  }
+  .plot {
+    position: absolute;
+    inset: 0;
+  }
+  .plot i {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--rule);
+  }
+  .plot svg {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+  .plot polyline {
+    fill: none;
+    stroke: var(--pen);
+    stroke-width: 2.5px;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+  }
+  .plot em {
+    position: absolute;
+    bottom: calc(var(--row) / 2 - 6px);
+    width: 12px;
+    height: 12px;
+    margin-left: -6px;
+    border-radius: 50%;
+    background: var(--pen);
+    /* 91 beats a minute, like the last reading. */
+    animation: beat calc(60s / 91) ease-out 2.6s infinite;
+  }
+  figcaption {
+    margin-top: 0.8rem;
+    color: var(--muted);
+    font-size: 1rem;
+    text-align: right;
+  }
+  @keyframes feed {
+    from {
+      transform: translateY(-82%);
+    }
+  }
+  @keyframes beat {
+    0% {
+      box-shadow: 0 0 0 0 rgb(214 40 31 / 0.5);
+    }
+    80%,
+    100% {
+      box-shadow: 0 0 0 14px rgb(214 40 31 / 0);
+    }
+  }
+
+  .uses {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 33rem);
+    gap: 4rem 4.5rem;
+    padding: 6rem 0;
+  }
+  .uses article > p,
+  .glance p {
+    max-width: 30rem;
+    margin: 0.8rem 0 1.2rem;
+    line-height: 1.5;
+  }
+  .glance {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 1fr minmax(0, 33rem);
+    gap: 4.5rem;
+    align-items: center;
+  }
+  .menu {
+    justify-self: center;
+    width: 300px;
+    padding: 6px;
+    border: 1px solid rgb(0 0 0 / 0.14);
+    border-radius: 12px;
+    background: #f4f5f4;
+    color: #222;
+    box-shadow: 0 18px 40px rgb(24 35 29 / 0.24);
+    font: 13px/1 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  }
+  .menu img {
+    border-bottom: 1px solid rgb(127 127 127 / 0.3);
+  }
+  .menu p {
+    display: flex;
+    justify-content: space-between;
+    margin: 0;
+    padding: 7px 13px;
+    line-height: 1.1;
+  }
+  .menu img + p {
+    margin-top: 5px;
+  }
+  .on-dark {
+    display: none;
+  }
+  :global([data-theme="dark"]) .menu {
+    border-color: rgb(255 255 255 / 0.16);
+    background: #262a28;
+    color: #eee;
+  }
+  :global([data-theme="dark"]) .on-light {
+    display: none;
+  }
+  :global([data-theme="dark"]) .on-dark {
+    display: block;
+  }
+  pre {
+    margin: 0 0 1.2rem;
+    padding: 1rem 1.2rem;
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--print);
+    font: 500 1rem/1.7 var(--mono);
+    white-space: pre-wrap;
+  }
+
+  .honest {
+    display: grid;
+    grid-template-columns: 1fr minmax(0, 33rem);
+    gap: 1.5rem 4.5rem;
+    padding: 3.5rem 0 6rem;
+    border-top: 1.5px solid var(--ink);
+  }
+  .honest ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .honest li {
+    padding: 0.8rem 0;
+    border-bottom: 1px solid var(--line);
+    line-height: 1.45;
+  }
+  .honest li:first-child {
+    padding-top: 0;
+  }
+
+  @media (max-width: 960px) {
+    .top,
+    .glance,
+    .uses,
+    .honest {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2.5rem;
+    }
+    .pitch {
+      padding: 3.5rem 0 0.5rem;
+    }
+    .strip {
+      max-width: 33rem;
+    }
+    .uses {
+      padding: 4rem 0;
+      gap: 3.5rem;
+    }
+    .menu {
+      justify-self: start;
+    }
+  }
+  @media (max-width: 520px) {
+    .roll {
+      padding-inline: 1rem;
+    }
+    .line {
+      font-size: 0.9rem;
+    }
+    .note,
+    .typed {
+      height: auto;
+      white-space: normal;
+    }
+    .scale,
+    .plot {
+      margin-left: 11.4rem;
+    }
+    /* Every other number, so that they don't touch. */
+    .scale span:nth-child(even) {
+      display: none;
+    }
+    .install {
+      flex-direction: column;
+    }
+    .install button {
+      width: 100%;
+      min-height: 2.9rem;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .roll,
+    .plot em {
+      animation: none;
+    }
+  }
+</style>
