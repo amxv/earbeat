@@ -5,6 +5,10 @@ order: 99
 category: Reference
 ---
 
+## 0.1.3 - 2026-12-26
+
+- Nothing looks or works differently. On a Mac, the menu bar app is now built with a newer compiler (Swift 6.4.4), with stricter checks that background work can only change the menu safely.
+
 ## 0.1.2 - 2026-12-26
 
 - After you put your AirPods back in, your heart rate returns within about 20 seconds. Before, it could take more than a minute.
