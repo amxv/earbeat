@@ -27,6 +27,7 @@ enum Event {
     Link(u64, LinkEvent),
     Command { client: Option<u64>, line: String },
     Joined { client: u64, stream: UnixStream },
+    Left { client: u64 },
     AppGone,
 }
 
@@ -82,6 +83,7 @@ pub fn run(bridge: Option<PathBuf>) -> Result<()> {
         match event {
             Ok(Event::Link(number, event)) => monitor.event(number, event, now),
             Ok(Event::Joined { client, stream }) => clients.push((client, stream)),
+            Ok(Event::Left { client }) => clients.retain(|(number, _)| *number != client),
             Ok(Event::Command { client, line }) => {
                 command(&mut monitor, line.trim(), now);
                 if let Some(at) = clients
@@ -126,12 +128,15 @@ fn command<L: Links>(monitor: &mut Monitor<L>, line: &str, now: Instant) {
 
 fn listen(listener: UnixListener, events: Sender<Event>) {
     thread::spawn(move || {
-        for (client, stream) in (1..).zip(listener.incoming().map_while(Result::ok)) {
-            // A client that stops reading must not hold up the readings.
-            let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
-            let Ok(reader) = stream.try_clone() else {
+        for (client, stream) in (1..).zip(listener.incoming()) {
+            let pair = stream.and_then(|stream| Ok((stream.try_clone()?, stream)));
+            let Ok((reader, stream)) = pair else {
+                // Too many open files, for example. Clients that leave make room again.
+                thread::sleep(Duration::from_millis(100));
                 continue;
             };
+            // A client that stops reading must not hold up the readings.
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
             let _ = events.send(Event::Joined { client, stream });
             let events = events.clone();
             thread::spawn(move || {
@@ -141,6 +146,7 @@ fn listen(listener: UnixListener, events: Sender<Event>) {
                         line,
                     });
                 }
+                let _ = events.send(Event::Left { client });
             });
         }
     });

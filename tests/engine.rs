@@ -30,13 +30,24 @@ struct Engine {
 
 impl Engine {
     fn start(name: &str) -> Self {
+        Self::start_with(name, "exec \"$0\" \"$@\"")
+    }
+
+    /// `shell` runs the engine, which is "$0" "$@".
+    fn start_with(name: &str, shell: &str) -> Self {
         let folder = std::env::temp_dir().join(format!("eb-{name}-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let helper = folder.join("helper");
         fs::write(&helper, HELPER).unwrap();
         fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_earbeat"))
-            .args(["engine", "--bridge"])
+        let mut child = Command::new("/bin/sh")
+            .args([
+                "-c",
+                shell,
+                env!("CARGO_BIN_EXE_earbeat"),
+                "engine",
+                "--bridge",
+            ])
             .arg(&helper)
             .env("EARBEAT_DIR", &folder)
             .stdin(Stdio::piped())
@@ -123,4 +134,17 @@ fn live_start_stop_and_quit() {
     let log = fs::read_to_string(engine.folder.join("log")).unwrap();
     assert!(log.ends_with("tx 020004000000\nclose\n"), "{log}");
     assert_eq!(log.matches("open\n").count(), 1);
+}
+
+#[test]
+fn scripts_can_ask_for_the_status_again_and_again() {
+    // Few open files allowed, as launchd gives apps, so that a leak shows soon.
+    let engine = Engine::start_with("again", "ulimit -n 40; exec \"$0\" \"$@\"");
+    for _ in 0..80 {
+        engine
+            .cli(&["status"])
+            .assert()
+            .success()
+            .stdout("Monitoring is off.\n");
+    }
 }
