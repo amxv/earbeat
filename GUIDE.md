@@ -78,7 +78,7 @@ This is undocumented, so an update of macOS or the AirPods can break it. `EARBEA
 | `just run <args>` | Builds and runs the tool |
 | `just build`, `just build-release` | Build it for development or for release |
 | `just docs-install`, `just docs-dev` | Set up the website, preview it locally |
-| `just docs-check`, `just docs-test` | Check the website, check its deployment rules |
+| `just docs-check`, `just docs-test` | Check the website, check its deployment rules and the installer |
 | `dist plan` | Lists what a release will build |
 
 ### Where things are

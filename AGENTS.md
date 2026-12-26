@@ -13,7 +13,7 @@ just menubar-build             # the Mac app, in target/Earbeat.app
 cargo clippy --target x86_64-unknown-linux-gnu --all-targets -- -D warnings   # the Linux half
 cargo test --locked <name>     # one test
 just docs-check                # after changing the website
-just docs-test                 # after changing its deployment
+just docs-test                 # after changing its deployment or the installer
 ```
 
 ## Code

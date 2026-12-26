@@ -9,7 +9,7 @@ app='Earbeat.app'
 app_exec='earbeat-menubar'
 app_id='com.amxv.earbeat.menubar'
 repo='https://github.com/amxv/earbeat'
-# SHA-1 of the release certificate. signing-provision writes it here.
+# SHA-1 of the release certificate. It must never change.
 certificate='1e2b3341ba478e9adc9a76152eae7d082a1ab845'
 action=${1:-install}
 die() { echo "$cli: $*" >&2; exit 1; }
@@ -41,21 +41,34 @@ version=${version#v}
 [ -z "$version" ] || valid_version "$version" || die 'Invalid CLI_VERSION'
 umask 077
 stage=$(mktemp -d "${TMPDIR:-/tmp}/$cli-install.XXXXXXXX")
-trap 'rm -rf "$stage"' EXIT HUP INT TERM
+swap=''
+cleanup() {
+  # An interruption must not lose the installed app.
+  if [ -n "$swap" ] && [ -d "$swap/previous.app" ] && [ ! -e "$app_dest" ]; then mv "$swap/previous.app" "$app_dest"; fi
+  rm -rf "$stage" ${swap:+"$swap"}
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
 if [ "$mac" = 0 ]; then
   [ ! -L "$target" ] || die 'Refusing to replace a symlink installation'
   if [ "$action" = install ] && [ -e "$target" ]; then die "Already installed. Run '$cli upgrade' instead."; fi
   if [ "$action" = upgrade ] && [ ! -f "$target" ]; then die "No installed CLI at $target"; fi
   if [ -n "$version" ]; then base="$repo/releases/download/v$version"; else base="$repo/releases/latest/download"; fi
-  # cargo-dist's own installer verifies the archive. "Unmanaged" puts the command right in this folder;
-  # with its INSTALL_DIR setting it would add another bin/ to it.
+  # cargo-dist's own installer verifies the archive. "Unmanaged" puts the command right in this folder.
+  # The INSTALL_DIR settings add another bin/ to it, and win when both are set.
   curl --proto '=https' --tlsv1.2 -fsSL --retry 3 "$base/$cli-installer.sh" -o "$stage/installer.sh"
-  EARBEAT_UNMANAGED_INSTALL=$(dirname "$target")
+  folder=$(dirname "$target")
+  mkdir -p "$folder"
+  unset EARBEAT_INSTALL_DIR CARGO_DIST_FORCE_INSTALL_DIR
+  EARBEAT_UNMANAGED_INSTALL=$folder
   export EARBEAT_UNMANAGED_INSTALL
-  mkdir -p "$(dirname "$target")"
   sh "$stage/installer.sh"
-  case ":$PATH:" in *":$link_dir:"*) ;; *) printf 'Add %s to your PATH to run %s\n' "$link_dir" "$cli" ;; esac
+  # Older versions of this script upgraded into bin/bin/. Remove that copy and nothing else.
+  stray="$folder/bin/$cli"
+  if [ "$action" = upgrade ] && [ "$(basename "$folder")" = bin ] && [ ! -L "$folder/bin" ] &&
+    [ -f "$stray" ] && [ ! -L "$stray" ]; then rm -f "$stray"; fi
+  case ":$PATH:" in *":$folder:"*) ;; *) printf 'Add %s to your PATH to run %s\n' "$folder" "$cli" ;; esac
   exit 0
 fi
 
@@ -142,7 +155,6 @@ fi
 
 mkdir -p "$apps_dir"
 swap=$(mktemp -d "$apps_dir/.$cli-install.XXXXXXXX")
-trap 'rm -rf "$stage" "$swap"' EXIT HUP INT TERM
 cp -R "$fresh" "$swap/$app"
 app_program="$app_dest/Contents/MacOS/$app_exec"
 app_pids() {
