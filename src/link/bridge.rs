@@ -108,7 +108,7 @@ mod tests {
             parse("device paired=1 connected=0"),
             Some(LinkEvent::Device {
                 paired: true,
-                connected: false
+                connected: false,
             })
         );
         assert_eq!(parse("rx 0104"), Some(LinkEvent::Received(vec![1, 4])));

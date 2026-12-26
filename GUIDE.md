@@ -36,7 +36,7 @@ Measured on an M-series MacBook Air, in a release build. Keep it at least this g
 
 | | CPU | Memory |
 | --- | --- | --- |
-| Monitoring off | none | 23 MB |
+| Monitoring off | none measurable | 23 MB |
 | Live, menu closed | about 0.5% of one core | 26 MB |
 
 - **Nothing polls.** The engine sleeps until a packet, a command or the monitor's next deadline. The helper reports AirPods that connect or disconnect.
@@ -49,10 +49,18 @@ Measured on an M-series MacBook Air, in a release build. Keep it at least this g
 2. Send a release, then the handshake again.
 3. Ask for a report. The AirPods answer at once with their settings, including whether the heart rate sensor is on, and usually whether they are worn.
 4. If the sensor is on, which is normal, go on. If not, wait six seconds before switching it on. Switching it on needlessly while music played knocked the AirPods off Bluetooth in 4 of 12 test rounds.
-5. Once the AirPods are in an ear, start sensor 20 with one value a second. The first five seconds or so are far off and marked as such. When they leave the ears, end the stream.
+5. Unless both AirPods are out, start sensor 20 with one value a second. The first five seconds or so are far off and marked as such.
 6. To stop, end the stream and release the session. The AirPods reconnect to macOS about 10 seconds later.
 
 From a start to the first good value takes about 7 seconds, and the sensor's warm-up is 5 of them.
+
+**The sensor gets stuck** when an AirPod comes out and goes back in during our session. The two swap roles, and heart rate stays silent even though every request is accepted. Asking again, switching the sensor or ear detection off and on, claiming ownership and sending macOS's feature mask all did nothing. The only thing that helps is a moment with macOS. So the monitor:
+
+- hands the AirPods back once when both come out, because the sensor works if they go back in during that time;
+- then holds a quiet session with the sensor off until they return, which needs no polling;
+- hands them back again when both are in but silent, for 12 seconds, then 1 minute, then 5, because each handover can interrupt music.
+
+macOS has private in-ear values on `IOBluetoothDevice`, but they are always zero for other apps.
 
 This is undocumented, so an update of macOS or the AirPods can break it. `EARBEAT_DEBUG=1` prints every step.
 
@@ -158,7 +166,7 @@ Linux needs a working systemd user session for the daily check.
 
 ## Mac menu bar app
 
-`apps/menubar/` holds the native Swift app. Its menu shows the heart rate and the last ten minutes, and has **Start** or **Stop Monitoring**, **Check for Updates**, **Automatic Updates (Daily)**, **Launch at Login**, **Open Documentation** and **Quit**. The update items run your tool's own commands, so the app and the command always share one setting.
+`apps/menubar/` holds the native Swift app. Its menu shows the heart rate and the last ten minutes, and has **Start** or **Stop Monitoring** and **Quit**. The **Configure** submenu has **Automatic Updates (Daily)**, **Launch at Login**, **Check for Updates** and **Open Documentation**. The update items run your tool's own commands, so the app and the command always share one setting.
 
 ### Where it installs
 

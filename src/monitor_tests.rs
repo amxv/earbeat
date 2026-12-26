@@ -2,7 +2,7 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::core::packets::{self, Sensor};
+use crate::core::packets;
 
 type Log = Arc<Mutex<Vec<LinkCommand>>>;
 
@@ -150,40 +150,77 @@ fn stops_trying_after_five_failures_until_the_airpods_reconnect() {
     assert_eq!(bench.sent(&LinkCommand::Open), opens + 1);
 }
 
-#[test]
-fn silence_asks_again_without_a_new_session() {
-    let mut bench = Bench::new();
-    bench.go_live();
-    let opens = bench.sent(&LinkCommand::Open);
-    bench.after(25);
-    assert_eq!(bench.monitor.state, State::NoSignal);
-    assert_eq!(bench.sent(&LinkCommand::Open), opens);
-    assert_eq!(
-        bench.sent(&LinkCommand::Send(packets::stream(
-            3,
-            Sensor::HeartRate,
-            true
-        ))),
-        1
-    );
-    bench.sample(70, 0);
-    assert_eq!(bench.monitor.state, State::Live);
+fn ears(first: u8, second: u8) -> LinkEvent {
+    LinkEvent::Received(vec![4, 0, 4, 0, 6, 0, first, second])
 }
 
 #[test]
-fn asks_the_user_to_wear_them_and_continues_by_itself() {
+fn a_stuck_sensor_goes_back_to_macos_for_longer_each_time() {
     let mut bench = Bench::new();
     bench.go_live();
-    let opens = bench.sent(&LinkCommand::Open);
-    bench.event(LinkEvent::Received(vec![4, 0, 4, 0, 6, 0, 1, 1]));
-    bench.after(60);
-    assert_eq!(bench.monitor.state, State::NotWorn);
-    bench.event(LinkEvent::Received(vec![4, 0, 4, 0, 6, 0, 0, 0]));
-    assert_eq!(bench.monitor.state, State::WarmingUp);
-    bench.after(5);
+    for rest in [12, 60, 300, 300] {
+        let opens = bench.sent(&LinkCommand::Open);
+        bench.after(9);
+        assert_eq!(bench.monitor.state, State::NoSignal);
+        bench.event(LinkEvent::Closed(String::new()));
+        bench.after(rest - 3);
+        assert!(!matches!(bench.monitor.stage, Stage::Probing));
+        bench.after(3);
+        bench.device(true);
+        bench.after(1);
+        assert_eq!(bench.sent(&LinkCommand::Open), opens + 1);
+        bench.event(LinkEvent::Opened);
+        bench.event(LinkEvent::Received(vec![1, 0, 4, 0, 0, 0]));
+        bench.event(LinkEvent::Received(packets::SENSOR_ON.to_vec()));
+        bench.after(1);
+    }
     bench.sample(75, 0);
     assert_eq!(bench.monitor.state, State::Live);
-    assert_eq!(bench.sent(&LinkCommand::Open), opens);
+    assert_eq!(bench.monitor.silences, 0);
+}
+
+#[test]
+fn hands_back_airpods_once_when_they_come_out_then_waits_quietly() {
+    let mut bench = Bench::new();
+    bench.go_live();
+    let closes = |bench: &Bench| bench.sent(&LinkCommand::Close);
+    bench.event(ears(1, 1));
+    bench.after(1);
+    assert_eq!(closes(&bench), 1);
+    bench.event(LinkEvent::Closed(String::new()));
+    bench.after(12);
+    bench.device(true);
+    bench.after(1);
+    bench.event(LinkEvent::Opened);
+    bench.event(LinkEvent::Received(vec![1, 0, 4, 0, 0, 0]));
+    bench.event(ears(1, 1));
+    bench.event(LinkEvent::Received(packets::SENSOR_ON.to_vec()));
+    bench.after(600);
+    assert_eq!(bench.monitor.state, State::NotWorn);
+    assert_eq!(bench.monitor.deadline(), None);
+    assert_eq!(closes(&bench), 1);
+
+    // Back in during our session, the sensor is usually stuck.
+    bench.event(ears(0, 1));
+    bench.event(ears(0, 0));
+    assert_eq!(bench.monitor.state, State::WarmingUp);
+    bench.after(4);
+    assert_eq!(bench.monitor.state, State::NoSignal);
+    assert_eq!(closes(&bench), 2);
+}
+
+#[test]
+fn keeps_the_session_while_one_airpod_is_out() {
+    let mut bench = Bench::new();
+    bench.go_live();
+    bench.event(ears(0, 1));
+    bench.after(60);
+    assert_eq!(bench.monitor.state, State::NotWorn);
+    assert_eq!(bench.sent(&LinkCommand::Close), 0);
+    bench.event(ears(0, 0));
+    assert_eq!(bench.monitor.state, State::WarmingUp);
+    bench.sample(75, 0);
+    assert_eq!(bench.monitor.state, State::Live);
 }
 
 #[test]

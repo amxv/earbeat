@@ -17,8 +17,12 @@ const OPEN_WAIT: Duration = Duration::from_secs(2);
 const CONNECT_WAIT: Duration = Duration::from_secs(20);
 /// Between the AirPods connecting and our channel, so that audio is set up first.
 const CONNECTED_PAUSE: Duration = Duration::from_secs(3);
-const SILENCE: Duration = Duration::from_secs(20);
-const NUDGE: Duration = Duration::from_secs(30);
+/// Values come every second. After this long without one, the sensor is stuck.
+const SILENCE: Duration = Duration::from_secs(8);
+/// The AirPods return to macOS about 10 seconds after we let go.
+const REST: Duration = Duration::from_secs(12);
+/// Values resume within two seconds of the AirPods going back in, or not at all.
+const BACK_IN: Duration = Duration::from_secs(3);
 const MAX_FAILURES: u32 = 5;
 
 enum Stage {
@@ -45,7 +49,10 @@ enum Stage {
     Running {
         session: Session,
         last_value: Instant,
-        nudge: Instant,
+        /// AirPods in an ear.
+        worn: usize,
+        /// This session has had values.
+        valued: bool,
     },
     Closing {
         close_at: Option<Instant>,
@@ -61,6 +68,10 @@ pub struct Monitor<L: Links> {
     wanted: bool,
     may_connect: bool,
     failures: u32,
+    /// Times in a row that the sensor was stuck.
+    silences: u32,
+    /// Until when macOS keeps the AirPods.
+    rest: Option<Instant>,
     state: State,
     bpm: Option<u8>,
     messages: Vec<Message>,
@@ -76,6 +87,8 @@ impl<L: Links> Monitor<L> {
             wanted: false,
             may_connect: false,
             failures: 0,
+            silences: 0,
+            rest: None,
             state: State::Off,
             bpm: None,
             messages: vec![],
@@ -108,6 +121,7 @@ impl<L: Links> Monitor<L> {
         if !(self.wanted && settled) {
             self.may_connect = true;
             self.failures = 0;
+            self.silences = 0;
         }
         self.resume(now);
         if let Stage::Waiting { next } = &mut self.stage {
@@ -134,13 +148,8 @@ impl<L: Links> Monitor<L> {
         }
         self.wanted = false;
         self.may_connect = false;
-        if let Stage::Running { session, .. } = &mut self.stage {
-            let outputs = session.stop();
-            self.apply(outputs, now);
-            self.stage = Stage::Closing {
-                close_at: Some(now + Duration::from_millis(300)),
-                until: now + Duration::from_secs(4),
-            };
+        if let Stage::Running { .. } = self.stage {
+            self.close(now);
         } else if !matches!(self.stage, Stage::Closing { .. }) {
             self.link = None;
             self.stage = Stage::Idle;
@@ -163,7 +172,8 @@ impl<L: Links> Monitor<L> {
                     self.stage = Stage::Running {
                         session,
                         last_value: now,
-                        nudge: now,
+                        worn: 2,
+                        valued: false,
                     };
                     self.apply(outputs, now);
                 }
@@ -194,14 +204,12 @@ impl<L: Links> Monitor<L> {
             Stage::Running {
                 session,
                 last_value,
-                nudge,
-            } => {
-                if session.is_streaming() {
-                    Some((*nudge).max(*last_value + SILENCE))
-                } else {
-                    session.deadline()
-                }
-            }
+                ..
+            } => match session.is_streaming() {
+                true if self.state == State::NotWorn => None,
+                true => Some(*last_value + SILENCE),
+                false => session.deadline(),
+            },
             Stage::Closing { close_at, until } => Some(close_at.unwrap_or(*until)),
         }
     }
@@ -235,18 +243,19 @@ impl<L: Links> Monitor<L> {
             Stage::Running {
                 session,
                 last_value,
-                nudge,
+                worn,
+                ..
             } => {
-                let mut outputs = session.tick(now);
-                if session.is_streaming() && now - *last_value >= SILENCE {
-                    if now >= *nudge {
-                        // Asking again is gentler than a new session.
-                        *nudge = now + NUDGE;
-                        outputs.extend(session.nudge());
-                    }
-                    self.show(State::NoSignal);
-                }
+                let outputs = session.tick(now);
+                let silent = session.is_streaming() && now - *last_value >= SILENCE;
+                let worn = *worn;
                 self.apply(outputs, now);
+                if silent && worn < 2 {
+                    self.show(State::NotWorn);
+                } else if silent {
+                    self.silences += 1;
+                    self.hand_back(State::NoSignal, now);
+                }
             }
             Stage::Closing { close_at, until } => {
                 if close_at.take_if(|at| now >= *at).is_some() {
@@ -260,7 +269,7 @@ impl<L: Links> Monitor<L> {
     }
 
     fn device(&mut self, paired: bool, connected: bool, now: Instant) {
-        let waited = match self.stage {
+        let just_connected = match self.stage {
             Stage::Probing => false,
             Stage::Waiting { .. } | Stage::Connecting { .. } => true,
             _ => return,
@@ -284,7 +293,11 @@ impl<L: Links> Monitor<L> {
         } else {
             self.may_connect = false;
             self.stage = Stage::Ready {
-                at: if waited { now + CONNECTED_PAUSE } else { now },
+                at: if just_connected {
+                    now + CONNECTED_PAUSE
+                } else {
+                    now
+                },
             };
             self.show(State::Connecting);
         }
@@ -297,18 +310,46 @@ impl<L: Links> Monitor<L> {
                 Output::Refused => {
                     return self.lose("the AirPods would not hand over the session", now);
                 }
+                Output::Streaming if self.state == State::NotWorn => {}
                 Output::Streaming => {
                     if let Stage::Running { last_value, .. } = &mut self.stage {
                         *last_value = now;
                     }
                     self.show(State::WarmingUp);
                 }
-                Output::NotWorn => self.show(State::NotWorn),
+                Output::Worn(count) => {
+                    let Stage::Running {
+                        last_value,
+                        worn,
+                        valued,
+                        ..
+                    } = &mut self.stage
+                    else {
+                        return;
+                    };
+                    if std::mem::replace(worn, count) != count {
+                        *last_value = now + BACK_IN - SILENCE;
+                    }
+                    if count == 0 && *valued {
+                        // Put back in while macOS has them, the sensor works at once.
+                        return self.hand_back(State::NotWorn, now);
+                    }
+                    if count < 2 {
+                        self.show(State::NotWorn);
+                    } else if self.state == State::NotWorn {
+                        self.show(State::WarmingUp);
+                    }
+                }
                 Output::Reading(reading) => {
-                    if let Stage::Running { last_value, .. } = &mut self.stage {
+                    if let Stage::Running {
+                        last_value, valued, ..
+                    } = &mut self.stage
+                    {
+                        *valued = true;
                         *last_value = now;
                     }
                     self.failures = 0;
+                    self.silences = 0;
                     if reading.settled {
                         self.bpm = Some(reading.bpm);
                         self.show(State::Live);
@@ -334,11 +375,31 @@ impl<L: Links> Monitor<L> {
         self.show(State::Connecting);
     }
 
+    /// Lets macOS have the AirPods for a moment. When one is put in during our session, they swap roles
+    /// and the sensor stays silent until macOS has had them again. Nothing we can send wakes it.
+    fn hand_back(&mut self, state: State, now: Instant) {
+        // Handing over can interrupt music, so take longer each time it doesn't help.
+        self.rest = Some(now + REST * 5_u32.pow(self.silences.saturating_sub(1).min(2)));
+        self.close(now);
+        self.show(state);
+    }
+
+    fn close(&mut self, now: Instant) {
+        if let Stage::Running { session, .. } = &mut self.stage {
+            let outputs = session.stop();
+            self.apply(outputs, now);
+            self.stage = Stage::Closing {
+                close_at: Some(now + Duration::from_millis(300)),
+                until: now + Duration::from_secs(4),
+            };
+        }
+    }
+
     fn closed(&mut self, now: Instant) {
         self.link = None;
         self.stage = if self.wanted {
             Stage::Paused {
-                until: now + Duration::from_secs(2),
+                until: self.rest.take().unwrap_or(now + Duration::from_secs(2)),
             }
         } else {
             Stage::Idle
@@ -346,9 +407,11 @@ impl<L: Links> Monitor<L> {
     }
 
     fn wait(&mut self, state: State, now: Instant) {
-        let announced = matches!(state, State::Waiting | State::Failed);
         self.stage = Stage::Waiting {
-            next: (!announced).then(|| now + POLL),
+            next: match state {
+                State::Waiting | State::Failed => None,
+                _ => Some(now + POLL),
+            },
         };
         self.show(state);
     }

@@ -59,13 +59,14 @@ pub fn reports_sensor_on(packet: &[u8]) -> bool {
         .any(|part| part == SENSOR_ON)
 }
 
-/// Whether at least one AirPod is in an ear, if the packet says so. The AirPods often join several
-/// messages into one packet, so this one can be anywhere in it.
-pub fn worn(packet: &[u8]) -> Option<bool> {
+/// How many AirPods are in an ear, if the packet says so. The AirPods often join several messages into
+/// one packet, so this one can be anywhere in it.
+pub fn worn(packet: &[u8]) -> Option<usize> {
     let at = packet.windows(EARS.len()).rposition(|part| part == EARS)? + EARS.len();
     // One byte per AirPod: 0 in the ear, 1 out of it, 2 in the case.
     let ears = packet.get(at..at + 2)?;
-    ears.iter().all(|ear| *ear <= 3).then(|| ears.contains(&0))
+    let in_ear = ears.iter().filter(|ear| **ear == 0).count();
+    ears.iter().all(|ear| *ear <= 3).then_some(in_ear)
 }
 
 /// The newest heart rate sample in a packet.
@@ -167,12 +168,9 @@ mod tests {
 
     #[test]
     fn finds_ear_detection_in_joined_messages() {
-        assert_eq!(worn(&[4, 0, 4, 0, 6, 0, 0, 0]), Some(true));
-        assert_eq!(
-            worn(&[4, 0, 4, 0, 6, 0, 1, 0, 4, 0, 4, 0, 9, 0]),
-            Some(true)
-        );
-        assert_eq!(worn(&[9, 9, 4, 0, 4, 0, 6, 0, 1, 2]), Some(false));
+        assert_eq!(worn(&[4, 0, 4, 0, 6, 0, 0, 0]), Some(2));
+        assert_eq!(worn(&[4, 0, 4, 0, 6, 0, 1, 0, 4, 0, 4, 0, 9, 0]), Some(1));
+        assert_eq!(worn(&[9, 9, 4, 0, 4, 0, 6, 0, 1, 2]), Some(0));
         assert_eq!(worn(&[4, 0, 4, 0, 6, 0, 0]), None);
         assert_eq!(worn(SENSOR_ON), None);
     }

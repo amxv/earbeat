@@ -24,8 +24,8 @@ pub enum Output {
     Send(Vec<u8>),
     /// Values should come from now on.
     Streaming,
-    /// Nobody wears the AirPods. The session continues by itself when that changes.
-    NotWorn,
+    /// How many AirPods are in an ear, when that changes.
+    Worn(usize),
     Reading(Reading),
     /// The AirPods would not hand over the session.
     Refused,
@@ -33,12 +33,24 @@ pub enum Output {
 
 #[derive(Debug)]
 enum Phase {
-    Handshake { until: Instant },
-    Release { until: Instant },
-    Reporting { until: Instant, sensor_on: bool },
-    Settling { until: Instant },
-    SensorStarting { until: Instant },
-    NotWorn,
+    Handshake {
+        until: Instant,
+    },
+    Release {
+        until: Instant,
+    },
+    Reporting {
+        until: Instant,
+        sensor_on: bool,
+    },
+    Settling {
+        until: Instant,
+    },
+    SensorStarting {
+        until: Instant,
+    },
+    /// Nobody wears the AirPods, so the sensor rests.
+    Quiet,
     Streaming,
     Ended,
 }
@@ -48,7 +60,7 @@ pub struct Session {
     phase: Phase,
     handshakes: u32,
     sequence: u32,
-    worn: Option<bool>,
+    worn: Option<usize>,
 }
 
 impl Session {
@@ -68,8 +80,13 @@ impl Session {
     }
 
     pub fn receive(&mut self, packet: &[u8], now: Instant) -> Vec<Output> {
-        self.worn = packets::worn(packet).or(self.worn);
-        match &mut self.phase {
+        let mut outputs = vec![];
+        if let Some(worn) = packets::worn(packet)
+            && self.worn.replace(worn) != Some(worn)
+        {
+            outputs.push(Output::Worn(worn));
+        }
+        outputs.extend(match &mut self.phase {
             Phase::Handshake { .. } => match packets::handshake_reply(packet) {
                 Some(true) => self.set_up(now),
                 Some(false) => self.release(now),
@@ -79,21 +96,23 @@ impl Session {
             Phase::Reporting { sensor_on, .. } => {
                 *sensor_on |= packets::reports_sensor_on(packet);
                 if *sensor_on && self.worn.is_some() {
-                    return self.sensor_ready();
+                    self.stream_heart_rate()
+                } else {
+                    vec![]
                 }
-                vec![]
             }
-            Phase::NotWorn if self.worn == Some(true) => self.sensor_ready(),
-            Phase::Streaming if self.worn == Some(false) => {
-                self.phase = Phase::NotWorn;
-                vec![self.stream(Sensor::HeartRate, false), Output::NotWorn]
+            Phase::Quiet if self.worn != Some(0) => self.stream_heart_rate(),
+            Phase::Streaming if self.worn == Some(0) => {
+                self.phase = Phase::Quiet;
+                vec![self.stream(Sensor::HeartRate, false)]
             }
             Phase::Streaming => packets::reading(packet)
                 .map(Output::Reading)
                 .into_iter()
                 .collect(),
             _ => vec![],
-        }
+        });
+        outputs
     }
 
     pub fn tick(&mut self, now: Instant) -> Vec<Output> {
@@ -102,7 +121,7 @@ impl Session {
             Phase::Release { until } if now >= until => self.handshake(now),
             Phase::Reporting { until, sensor_on } if now >= until => {
                 if sensor_on {
-                    return self.sensor_ready();
+                    return self.stream_heart_rate();
                 }
                 self.phase = Phase::Settling {
                     until: now + SETTLE,
@@ -115,7 +134,7 @@ impl Session {
                 };
                 vec![Output::Send(packets::SENSOR_ON.to_vec())]
             }
-            Phase::SensorStarting { until } if now >= until => self.sensor_ready(),
+            Phase::SensorStarting { until } if now >= until => self.stream_heart_rate(),
             _ => vec![],
         }
     }
@@ -128,13 +147,8 @@ impl Session {
             | Phase::Reporting { until, .. }
             | Phase::Settling { until }
             | Phase::SensorStarting { until } => Some(until),
-            Phase::NotWorn | Phase::Streaming | Phase::Ended => None,
+            Phase::Quiet | Phase::Streaming | Phase::Ended => None,
         }
-    }
-
-    /// Asks for values again, after they stopped coming.
-    pub fn nudge(&mut self) -> Vec<Output> {
-        vec![self.stream(Sensor::HeartRate, true)]
     }
 
     /// Stops the sensor and hands the session back.
@@ -179,11 +193,10 @@ impl Session {
         outputs
     }
 
-    /// Streams, unless the AirPods said that nobody wears them.
-    fn sensor_ready(&mut self) -> Vec<Output> {
-        if self.worn == Some(false) {
-            self.phase = Phase::NotWorn;
-            return vec![Output::NotWorn];
+    fn stream_heart_rate(&mut self) -> Vec<Output> {
+        if self.worn == Some(0) {
+            self.phase = Phase::Quiet;
+            return vec![];
         }
         self.phase = Phase::Streaming;
         vec![self.stream(Sensor::HeartRate, true), Output::Streaming]
@@ -231,13 +244,14 @@ mod tests {
     }
 
     #[test]
-    fn streams_at_once_when_the_sensor_is_on_and_worn() {
+    fn streams_at_once_when_the_sensor_is_on() {
         let now = Instant::now();
         let mut session = accepted(now);
         assert_eq!(session.receive(packets::SENSOR_ON, now), vec![]);
+        let packet = packets::stream(2, Sensor::HeartRate, true);
         assert_eq!(
             session.receive(WORN, now),
-            heart_rate(2, true, Output::Streaming)
+            [Output::Worn(1), Output::Send(packet), Output::Streaming]
         );
         assert!(session.is_streaming());
     }
@@ -254,23 +268,28 @@ mod tests {
     }
 
     #[test]
-    fn follows_the_airpods_in_and_out_of_the_ears() {
+    fn reports_each_change_of_ears_once() {
+        let now = Instant::now();
+        let mut session = accepted(now);
+        assert_eq!(session.receive(WORN, now), [Output::Worn(1)]);
+        assert_eq!(session.receive(WORN, now), []);
+        assert_eq!(session.receive(NOT_WORN, now), [Output::Worn(0)]);
+    }
+
+    #[test]
+    fn rests_the_sensor_while_nobody_wears_the_airpods() {
         let now = Instant::now();
         let mut session = accepted(now);
         session.receive(NOT_WORN, now);
-        assert_eq!(
-            session.receive(packets::SENSOR_ON, now),
-            vec![Output::NotWorn]
-        );
+        assert_eq!(session.receive(packets::SENSOR_ON, now), []);
+        let on = Output::Send(packets::stream(2, Sensor::HeartRate, true));
         assert_eq!(
             session.receive(WORN, now),
-            heart_rate(2, true, Output::Streaming)
+            [Output::Worn(1), on, Output::Streaming]
         );
-        assert_eq!(session.receive(WORN, now), vec![]);
-        assert_eq!(
-            session.receive(NOT_WORN, now),
-            heart_rate(3, false, Output::NotWorn)
-        );
+        let off = Output::Send(packets::stream(3, Sensor::HeartRate, false));
+        assert_eq!(session.receive(NOT_WORN, now), [Output::Worn(0), off]);
+        assert!(!session.is_streaming());
     }
 
     #[test]

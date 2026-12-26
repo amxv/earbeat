@@ -85,7 +85,7 @@ fn live_start_stop_and_quit() {
             "live",
             "--json",
             "--seconds",
-            "10",
+            "5",
             "--csv",
             csv.to_str().unwrap(),
         ])

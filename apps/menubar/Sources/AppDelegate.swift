@@ -39,13 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(monitorItem)
         menu.addItem(settingsItem)
-        menu.addItem(.separator())
-        menu.addItem(checkItem)
-        menu.addItem(makeItem("Open Documentation", #selector(openDocumentation), "book"))
-        menu.addItem(.separator())
-        menu.addItem(automaticItem)
-        menu.addItem(loginItem)
-        menu.addItem(versionItem)
+        menu.addItem(makeConfigureItem())
         menu.addItem(.separator())
         menu.addItem(makeItem("Quit \(product)", #selector(quit), "xmark.circle"))
         status.menu = menu
@@ -94,6 +88,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         heartItem.view = HeartView(model: model)
         relaunchIfUpdated()
         refreshPreferences()
+    }
+
+    private func makeConfigureItem() -> NSMenuItem {
+        let configure = NSMenu()
+        configure.autoenablesItems = false
+        configure.addItem(automaticItem)
+        configure.addItem(loginItem)
+        configure.addItem(.separator())
+        configure.addItem(checkItem)
+        configure.addItem(makeItem("Open Documentation", #selector(openDocumentation), "book"))
+        configure.addItem(.separator())
+        configure.addItem(versionItem)
+        let item = NSMenuItem(title: "Configure", action: nil, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: nil)
+        item.submenu = configure
+        return item
     }
 
     private func makeItem(_ title: String, _ selector: Selector, _ symbol: String) -> NSMenuItem {

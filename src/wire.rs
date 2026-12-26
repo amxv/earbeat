@@ -12,8 +12,9 @@ pub enum State {
     Connecting,
     WarmingUp,
     Live,
+    /// Worn, but silent. The AirPods are going back to macOS for a moment.
     NoSignal,
-    /// Connected, but in nobody's ears.
+    /// Connected, but not both in the ears.
     NotWorn,
     Denied,
     Failed,
@@ -28,8 +29,8 @@ impl State {
             Self::Connecting => "Connecting to your AirPods",
             Self::WarmingUp => "Warming up. Keep the AirPods in your ears",
             Self::Live => "Reading your heart rate",
-            Self::NoSignal => "No readings yet. Try adjusting the AirPods in your ears",
-            Self::NotWorn => "Put your AirPods in to see your heart rate",
+            Self::NoSignal => "Waking up the heart rate sensor. This takes about 20 seconds",
+            Self::NotWorn => "Put both AirPods in to see your heart rate",
             Self::Denied => "Allow Bluetooth for Earbeat in System Settings > Privacy & Security",
             Self::Failed => {
                 "The AirPods keep refusing. Put them in the case for a moment, then try again"
