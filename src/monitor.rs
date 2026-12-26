@@ -49,8 +49,8 @@ enum Stage {
     Running {
         session: Session,
         last_value: Instant,
-        /// AirPods in an ear.
-        worn: usize,
+        /// AirPods in an ear, once they have said so.
+        worn: Option<usize>,
         /// This session has had values.
         valued: bool,
     },
@@ -172,7 +172,7 @@ impl<L: Links> Monitor<L> {
                     self.stage = Stage::Running {
                         session,
                         last_value: now,
-                        worn: 2,
+                        worn: None,
                         valued: false,
                     };
                     self.apply(outputs, now);
@@ -246,11 +246,17 @@ impl<L: Links> Monitor<L> {
                 worn,
                 ..
             } => {
-                let outputs = session.tick(now);
-                let silent = session.is_streaming() && now - *last_value >= SILENCE;
+                let mut outputs = session.tick(now);
+                let silent = session.is_streaming()
+                    && self.state != State::NotWorn
+                    && now - *last_value >= SILENCE;
                 let worn = *worn;
+                if silent && worn.is_none() {
+                    // AirPods in the ears report that when they are asked for values.
+                    outputs.extend(session.ask_again());
+                }
                 self.apply(outputs, now);
-                if silent && worn < 2 {
+                if silent && worn != Some(2) {
                     self.show(State::NotWorn);
                 } else if silent {
                     self.silences += 1;
@@ -327,7 +333,8 @@ impl<L: Links> Monitor<L> {
                     else {
                         return;
                     };
-                    if std::mem::replace(worn, count) != count {
+                    *worn = Some(count);
+                    if self.state == State::NotWorn {
                         *last_value = now + BACK_IN - SILENCE;
                     }
                     if count == 0 && *valued {

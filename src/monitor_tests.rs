@@ -160,6 +160,7 @@ fn a_stuck_sensor_goes_back_to_macos_for_longer_each_time() {
     bench.go_live();
     for rest in [12, 60, 300, 300] {
         let opens = bench.sent(&LinkCommand::Open);
+        bench.event(ears(0, 0));
         bench.after(9);
         assert_eq!(bench.monitor.state, State::NoSignal);
         bench.event(LinkEvent::Closed(String::new()));
@@ -207,6 +208,38 @@ fn hands_back_airpods_once_when_they_come_out_then_waits_quietly() {
     bench.after(4);
     assert_eq!(bench.monitor.state, State::NoSignal);
     assert_eq!(closes(&bench), 2);
+}
+
+/// 26 December 2026: both were still out when the session came back, and they did not say so. Taking
+/// that for a stuck sensor made Earbeat pause for a minute, right when they went back in.
+#[test]
+fn silence_without_an_ear_report_means_not_worn() {
+    let mut bench = Bench::new();
+    bench.go_live();
+    bench.event(ears(1, 1));
+    bench.after(1);
+    bench.event(LinkEvent::Closed(String::new()));
+    bench.after(12);
+    bench.device(true);
+    bench.after(1);
+    bench.event(LinkEvent::Opened);
+    bench.event(LinkEvent::Received(vec![1, 0, 4, 0, 0, 0]));
+    bench.event(LinkEvent::Received(packets::SENSOR_ON.to_vec()));
+    bench.after(600);
+    assert_eq!(bench.monitor.state, State::NotWorn);
+    assert_eq!(bench.monitor.deadline(), None);
+    assert_eq!(bench.sent(&LinkCommand::Close), 1);
+    // It asks once more and no further: every answer would lead to another question.
+    let again = LinkCommand::Send(packets::stream(3, packets::Sensor::HeartRate, true));
+    let log = bench.log.lock().unwrap().clone();
+    assert_eq!(log.last(), Some(&again));
+
+    bench.event(ears(0, 0));
+    bench.after(1);
+    bench.sample(150, 1);
+    bench.sample(75, 0);
+    assert_eq!(bench.monitor.state, State::Live);
+    assert_eq!(bench.sent(&LinkCommand::Close), 1);
 }
 
 #[test]

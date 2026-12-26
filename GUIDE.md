@@ -60,6 +60,8 @@ From a start to the first good value takes about 7 seconds, and the sensor's war
 - then holds a quiet session with the sensor off until they return, which needs no polling;
 - hands them back again when both are in but silent, for 12 seconds, then 1 minute, then 5, because each handover can interrupt music.
 
+The AirPods don't always say whether they are worn when a session starts. They do say so when they are worn and asked for values, so silence without a report means nobody wears them: the monitor asks once more, then waits quietly for a report. Taking that for a stuck sensor made it pause for a minute just as they went back in.
+
 macOS has private in-ear values on `IOBluetoothDevice`, but they are always zero for other apps.
 
 This is undocumented, so an update of macOS or the AirPods can break it. `EARBEAT_DEBUG=1` prints every step.

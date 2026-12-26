@@ -151,6 +151,11 @@ impl Session {
         }
     }
 
+    /// Asks for values once more, which also makes worn AirPods say that they are.
+    pub fn ask_again(&mut self) -> Vec<Output> {
+        vec![self.stream(Sensor::HeartRate, true)]
+    }
+
     /// Stops the sensor and hands the session back.
     pub fn stop(&mut self) -> Vec<Output> {
         self.phase = Phase::Ended;
