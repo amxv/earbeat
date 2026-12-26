@@ -48,11 +48,14 @@ if [ "$mac" = 0 ]; then
   if [ "$action" = install ] && [ -e "$target" ]; then die "Already installed. Run '$cli upgrade' instead."; fi
   if [ "$action" = upgrade ] && [ ! -f "$target" ]; then die "No installed CLI at $target"; fi
   if [ -n "$version" ]; then base="$repo/releases/download/v$version"; else base="$repo/releases/latest/download"; fi
-  # cargo-dist's own installer verifies the archive.
+  # cargo-dist's own installer verifies the archive. "Unmanaged" puts the command right in this folder;
+  # with its INSTALL_DIR setting it would add another bin/ to it.
   curl --proto '=https' --tlsv1.2 -fsSL --retry 3 "$base/$cli-installer.sh" -o "$stage/installer.sh"
-  EARBEAT_INSTALL_DIR=$(dirname "$target")
-  export EARBEAT_INSTALL_DIR
+  EARBEAT_UNMANAGED_INSTALL=$(dirname "$target")
+  export EARBEAT_UNMANAGED_INSTALL
+  mkdir -p "$(dirname "$target")"
   sh "$stage/installer.sh"
+  case ":$PATH:" in *":$link_dir:"*) ;; *) printf 'Add %s to your PATH to run %s\n' "$link_dir" "$cli" ;; esac
   exit 0
 fi
 
