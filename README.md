@@ -1,30 +1,41 @@
-# AirPods Pro 3 heart rate on a Mac
+# earbeat
 
-    ./hr                 live readings, one per second, until Ctrl-C
-    ./hr --seconds 60    stop after 60 seconds
-    ./hr --json          one JSON object per line, for piping
-    ./hr --csv FILE      also append time,bpm to FILE
+Live heart rate from your AirPods Pro 3, in the Mac menu bar and the terminal.
 
-Wear the AirPods and pair them with this Mac first. The first few readings are warm-up noise and are skipped.
+- **In the menu bar:** your heart rate, and a chart of the last ten minutes.
+- **In the terminal:** `earbeat live` prints a reading every second, as text or JSON, and can save them to a CSV file.
+- **Private:** readings go from your AirPods to your Mac. Earbeat sends them nowhere.
 
-## How it works
+The menu bar app needs a Mac with Apple silicon, macOS 14 or newer, and AirPods Pro 3 paired with it. On Linux there is only the command, which has not been tested with real AirPods yet.
 
-`AirPods HR Bridge.app` (source: `bridge.m`) opens the AirPods control channel (L2CAP PSM 0x1001) and relays raw packets over a private socket in `/tmp/airpods-hr`. `hr` does everything else.
+## Use it
 
-1. Send the handshake (`0000 0400 ...`). If macOS holds the session, the AirPods drop it but then refuse us with 0x85.
-2. If so, send a release (`0200 0400 0000`) and handshake again.
-3. Ask for the sensor list, wait 6 seconds, then start sensor service 20 at 1 second intervals.
-4. On exit, stop the sensor and release the session. macOS gets it back about 10 seconds later.
+```bash
+earbeat live                              # until Ctrl-C
+earbeat live --seconds 60 --csv run.csv   # one minute, also saved to a file
+earbeat live --json | jq .bpm
+earbeat start                             # monitor in the menu bar
+earbeat stop
+earbeat status
+```
+
+The first reading takes about 7 seconds, most of it the sensor warming up.
 
 ## Good to know
 
-- While `hr` runs, macOS may not show AirPods battery level or noise control.
-- Music through the AirPods works while readings are streaming. Starting used to knock them off Bluetooth while audio was playing. `hr` now skips the enable command when the sensor is already on, and waits longer before starting it. In a 12 round comparison on 26 Dec 2026, the new start had 0 drops and the old one dropped in 4 rounds.
-- Stopping can still interrupt music. After 2 of the 12 new runs, the AirPods disconnected about 10 seconds after `hr` exited, then came back about 4 seconds later. This is not fixed.
-- This uses undocumented Apple behavior, so a macOS or AirPods update could break it.
-- `HR_DEBUG=1 ./hr` shows the handshake steps.
-- Rebuilding the app changes its signature, so macOS will ask for Bluetooth access again:
+- While Earbeat monitors, macOS may not show the AirPods' battery level or noise control. They come back about 10 seconds after you stop.
+- Stopping can interrupt music for a few seconds. Leaving monitoring on avoids that.
+- Apple doesn't document how AirPods send heart rate, so an update of macOS or the AirPods could break Earbeat.
+- It is not a medical device.
 
-      clang -Wno-everything -fobjc-arc -mmacosx-version-min=14.0 -framework Cocoa -framework IOBluetooth -framework CoreBluetooth bridge.m -o "AirPods HR Bridge.app/Contents/MacOS/bridge"
-      codesign -s - -f "AirPods HR Bridge.app"
+## Build it
 
+```bash
+just menubar-build && open target/Earbeat.app
+```
+
+[GUIDE.md](GUIDE.md) explains how it works and how it is released.
+
+## License
+
+Apache-2.0
