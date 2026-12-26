@@ -42,6 +42,7 @@ pub enum Command {
     },
     /// Install the latest release or check for updates.
     Upgrade {
+        /// Only say if there is a newer version.
         #[arg(long)]
         check: bool,
         /// Reserved for the daily system scheduler.

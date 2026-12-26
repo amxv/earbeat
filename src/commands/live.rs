@@ -67,7 +67,7 @@ fn print(
                 let line = if json {
                     format!(r#"{{"time":"{time}","bpm":{bpm}}}"#)
                 } else {
-                    format!("{}  {bpm} BPM", time.get(11..19).unwrap_or(&time))
+                    format!("{}  {bpm:>3} BPM", time.get(11..19).unwrap_or(&time))
                 };
                 record(&format!("{time},{bpm}\n")).context("Cannot write the CSV file")?;
                 match writeln!(io::stdout(), "{line}") {
