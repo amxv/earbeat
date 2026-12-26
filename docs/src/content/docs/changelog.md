@@ -5,6 +5,10 @@ order: 99
 category: Reference
 ---
 
+## 0.1.2 - 2026-12-26
+
+- After you put your AirPods back in, your heart rate returns within about 20 seconds. Before, it could take more than a minute.
+
 ## 0.1.1 - 2026-12-26
 
 - The app no longer stops answering commands when a script asks for `earbeat status` thousands of times.
