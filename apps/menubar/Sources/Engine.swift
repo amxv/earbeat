@@ -19,6 +19,7 @@ struct EngineMessage: Decodable {
 
 /// Runs `earbeat engine` for as long as the app is open. The engine sees its input end when the app
 /// quits, even after a crash, and then gives the AirPods session back by itself.
+@MainActor
 final class Engine {
     private static let monitoringKey = "monitoring"
     private let received: (EngineMessage) -> Void

@@ -13,7 +13,7 @@ struct CommandResult {
     let output: String
 }
 
-func runCLI(_ arguments: [String], completion: @escaping (CommandResult) -> Void) {
+func runCLI(_ arguments: [String], completion: @escaping @MainActor (CommandResult) -> Void) {
     DispatchQueue.global(qos: .utility).async {
         let process = Process()
         process.executableURL = cliURL()

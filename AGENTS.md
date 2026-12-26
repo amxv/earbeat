@@ -2,7 +2,7 @@
 
 Rules for coding agents working in this project. [GUIDE.md](GUIDE.md) explains how everything works and why. Read its section on whatever you're about to change.
 
-Rust builds run on this Mac, by the owner's choice. Don't move them to a remote sandbox.
+Everyday Rust builds run on this Mac, by the owner's choice. Don't move them to a remote sandbox. Only the CLI of a Mac release is cross-compiled, on a GitHub Linux runner.
 
 ## Commands
 

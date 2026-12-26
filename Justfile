@@ -66,6 +66,6 @@ menubar-build:
     cargo build --locked
     ./apps/menubar/build.sh "$PWD/target/Earbeat.app" "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)" "${CARGO_TARGET_DIR:-target}/debug/earbeat"
 
-# Publish the Mac download of a pushed tag from this Mac
+# Publish the Mac download of a pushed tag from this Mac: just release-mac X.Y.Z --cli FILE
 release-mac version *args:
     ./scripts/release-mac.sh "$@"
